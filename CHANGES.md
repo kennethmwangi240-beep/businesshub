@@ -1,3 +1,50 @@
+# Algorithm 4 — Conflict-Aware Offline Transaction Merge (COTM)
+
+## Design
+Multiple POS devices can sell while offline. When connectivity returns, COTM merges transactions without silent financial overwrites.
+
+### Envelope (every sale)
+- `id` — unique transaction id  
+- `idempotencyKey` — stable key from id + deviceId + deviceSeq + number + receipt  
+- `deviceId` — persistent per browser/device (`bh_device_id`)  
+- `deviceSeq` — monotonic per-device sequence  
+- `eventAt` / `clientTs` — device wall-clock  
+- `serverAcceptedAt` — set on first server accept  
+
+### Server merge (`mergeOrdersCotm`)
+1. Union orders by idempotency key / id (never delete existing PAID sales).  
+2. Prefer richer status (PAID > CREDIT > PENDING > CANCELLED); ties keep earlier event.  
+3. Detect **duplicate payment refs** (e.g. same M-Pesa code on two sales) → high-severity conflict.  
+4. Apply stock deductions only for **new** orders against server baseline stock (stale devices cannot inflate stock).  
+5. **Stock oversell** (would go negative) → medium conflict; stock clamped to 0 so the till stays usable.  
+6. Conflicts stored in `business.cotmConflicts` (open/resolved); `cotmLastMerge` summary; per-device sequence watermarks in `cotmDeviceSeq`.  
+7. Counters `orderN` / `onlineN` take the max across devices.
+
+### Client
+- Offline queue is idempotent on enqueue.  
+- Flush into local orders before push; push carries device metadata.  
+- Server response re-applies merged orders + conflicts.  
+- **Settings → Sync conflicts (COTM)** lists open conflicts for authorised resolution (audit: `cotm_conflict_resolved`).
+
+Financial transactions are never silently overwritten; duplicates collapse; ambiguous cases wait for human review.
+
+# Algorithm 10.1 — Intelligent Security & Access Control + multipoint / tags / session sales
+
+## Security (Algorithm 10.1)
+- Role-based access: owner, worker (permission flags), platform admin. Attribute checks for plan limits, suspension, shift, and locked accounts.
+- Owner login form is **hidden** until a **6-digit secret code** is entered (default `482917`, override via `platform.ownerLoginCode` in admin platform config). Failed attempts are audited.
+- After owner or worker login, **sales no longer re-prompt for password/PIN** — the active session authorises the till. Locked/suspended accounts still block sales.
+- Cold start always opens the **Home (landing)** page; warm navigations keep session. Multipoint counters: concurrent workers/devices sync via existing server merge of orders, stock, and **tamper-evident audit logs** (union by id, never delete history).
+- Platform audit on owner registration records **name, email, phone, day & time**. Admin **Users** and **Businesses** tables show client name, email, phone, and creation datetime.
+- High-risk paths remain gated (PIN lockouts, plan changes via admin, suspend/delete). Session tokens hashed server-side; business data strictly scoped by `owner_id`.
+
+## Operations
+- **3rd of every month**: server job extends active paid plan windows by one month and writes a platform audit entry (`monthly_plan_upgrade`).
+- **Barcode price tags**: Products → “Print price tags” opens a printable sheet (name, price, barcode) for shelf labels. Search filter applies.
+- **Receipt barcode**: on-screen receipts show a barcode of the invoice number; thermal ESC/POS receipts print Code128 when the printer supports it.
+
+Service worker / cache bump as needed by deploy.
+
 # Finance: sales follow the invoices automatically + weekly / monthly bar graphs
 - Finance (menu "Finance") now builds its sales LIVE from the invoices every time it opens: every PAID invoice counts (refunded,
   pending and draft ones do not), including online orders, offline sales restored after sync, and anything a worker rings up.

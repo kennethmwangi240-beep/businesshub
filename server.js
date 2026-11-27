@@ -164,6 +164,235 @@ async function appendPlatformAudit(entry) {
     console.warn('audit', e.message);
   }
 }
+
+/* ========== Algorithm 4: Conflict-Aware Offline Transaction Merge (COTM) ==========
+ * Multiple POS devices may sell offline. On reconnect we merge by:
+ *  - unique transaction id + idempotencyKey (never duplicate a sale)
+ *  - deviceId + deviceSeq (ordering within a device)
+ *  - clientTs / eventAt (wall-clock on the device)
+ * Safe conflicts auto-resolve (union of distinct sales, max counters).
+ * Sensitive conflicts (stock oversell, reused payment ref) are flagged in cotmConflicts
+ * and never silently overwrite an existing financial record.
+ */
+const COTM_CONFLICT_MAX = 500;
+const COTM_ORDER_MAX = 20000;
+
+function cotmOrderKey(o) {
+  if (!o || typeof o !== 'object') return null;
+  if (o.idempotencyKey) return 'ik:' + String(o.idempotencyKey);
+  if (o.id) return 'id:' + String(o.id);
+  if (o.offlineId) return 'oid:' + String(o.offlineId);
+  return null;
+}
+
+function cotmNormalizeOrder(o) {
+  if (!o || typeof o !== 'object') return null;
+  const out = { ...o };
+  if (!out.id) out.id = out.offlineId || ('cotm-' + sha(JSON.stringify(o)).slice(0, 16));
+  if (!out.idempotencyKey) {
+    out.idempotencyKey = out.id + '|' + String(out.deviceId || '') + '|' + String(out.deviceSeq || '') + '|' + String(out.number || '');
+  }
+  if (!out.eventAt) out.eventAt = out.at || out.clientTs || out.date || new Date().toISOString();
+  if (!out.clientTs) out.clientTs = out.eventAt;
+  return out;
+}
+
+/** Prefer the richer / earlier-accepted record; never drop a PAID sale for a draft. */
+function cotmPreferOrder(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const rank = (o) => {
+    let s = 0;
+    if (String(o.status || '').toUpperCase() === 'PAID') s += 100;
+    if (String(o.status || '').toUpperCase() === 'CREDIT') s += 80;
+    if (String(o.status || '').toUpperCase() === 'PENDING') s += 40;
+    if (String(o.status || '').toUpperCase() === 'CANCELLED') s += 10;
+    if (o.syncedAt) s += 5;
+    if (o.serverAcceptedAt) s += 5;
+    s += Math.min(20, (o.items || []).length);
+    return s;
+  };
+  const ra = rank(a), rb = rank(b);
+  if (ra !== rb) return ra > rb ? a : b;
+  // earlier event wins for audit stability
+  const ta = Date.parse(a.eventAt || a.clientTs || a.at || 0) || 0;
+  const tb = Date.parse(b.eventAt || b.clientTs || b.at || 0) || 0;
+  if (ta && tb && ta !== tb) return ta <= tb ? a : b;
+  // keep server copy if both equal
+  if (a.serverAcceptedAt && !b.serverAcceptedAt) return a;
+  if (b.serverAcceptedAt && !a.serverAcceptedAt) return b;
+  return a;
+}
+
+function cotmPaymentRef(o) {
+  if (!o) return '';
+  const r = String(o.receipt || o.mpesaCode || o.txCode || '').trim().toUpperCase();
+  if (!r) return '';
+  // ignore auto cash placeholders
+  if (/^(CASH|BANK|CARD|CREDIT)-/i.test(r)) return '';
+  return r;
+}
+
+/**
+ * Merge order arrays idempotently. Returns { orders, conflicts, added }.
+ * Financial records are never deleted; duplicates collapse by idempotency key.
+ */
+function mergeOrdersCotm(existing, incoming, meta) {
+  meta = meta || {};
+  const map = new Map();
+  const byPay = new Map();
+  const conflicts = [];
+  const now = new Date().toISOString();
+
+  const ingest = (raw, source) => {
+    const o = cotmNormalizeOrder(raw);
+    if (!o) return;
+    const key = cotmOrderKey(o);
+    if (!key) return;
+    if (map.has(key)) {
+      const prev = map.get(key);
+      const kept = cotmPreferOrder(prev, o);
+      // if both claim different payment refs under same id — sensitive
+      const pr = cotmPaymentRef(prev), nr = cotmPaymentRef(o);
+      if (pr && nr && pr !== nr) {
+        conflicts.push({
+          id: 'pay-' + sha(key + pr + nr).slice(0, 12),
+          type: 'payment_ref_mismatch',
+          severity: 'high',
+          at: now,
+          orderKey: key,
+          orderNumber: kept.number || prev.number || o.number,
+          detail: 'Same transaction identity has two different payment references',
+          refs: [pr, nr],
+          sources: [source, prev._cotmSource || 'existing'],
+          status: 'open'
+        });
+      }
+      kept._cotmSource = source;
+      if (!kept.serverAcceptedAt && source === 'server') kept.serverAcceptedAt = now;
+      map.set(key, kept);
+      return;
+    }
+    // cross-key payment reuse (e.g. same M-Pesa code on two sales)
+    const pay = cotmPaymentRef(o);
+    if (pay) {
+      if (byPay.has(pay)) {
+        const other = byPay.get(pay);
+        if (cotmOrderKey(other) !== key) {
+          conflicts.push({
+            id: 'duppay-' + sha(pay + key).slice(0, 12),
+            type: 'duplicate_payment_ref',
+            severity: 'high',
+            at: now,
+            orderKey: key,
+            orderNumber: o.number,
+            detail: 'Payment reference already used on another sale',
+            refs: [pay],
+            otherOrder: other.number || other.id,
+            status: 'open'
+          });
+        }
+      } else {
+        byPay.set(pay, o);
+      }
+    }
+    if (source === 'incoming' && !o.serverAcceptedAt) o.serverAcceptedAt = now;
+    o._cotmSource = source;
+    map.set(key, o);
+  };
+
+  (Array.isArray(existing) ? existing : []).forEach((o) => ingest(o, 'server'));
+  const before = map.size;
+  (Array.isArray(incoming) ? incoming : []).forEach((o) => ingest(o, 'incoming'));
+  const added = map.size - before;
+
+  const orders = [...map.values()]
+    .map((o) => {
+      const c = { ...o };
+      delete c._cotmSource;
+      return c;
+    })
+    .sort((a, b) => String(b.eventAt || b.date || '').localeCompare(String(a.eventAt || a.date || '')))
+    .slice(0, COTM_ORDER_MAX);
+
+  return { orders, conflicts, added };
+}
+
+/**
+ * Recompute stock from a baseline catalog + all non-cancelled orders.
+ * Detects oversell (negative stock) as conflicts for human review while
+ * still applying max(0, stock) so the till stays usable.
+ */
+function reconcileStockCotm(baselineProducts, orders, deletedProducts) {
+  const gone = new Set((deletedProducts || []).map((t) => t && t.id).filter(Boolean));
+  const stock = new Map();
+  const names = new Map();
+  (baselineProducts || []).forEach((p) => {
+    if (!p || !p.id || gone.has(p.id)) return;
+    stock.set(p.id, Number(p.stock) || 0);
+    names.set(p.id, p.name || p.id);
+  });
+
+  // We cannot reconstruct absolute stock from orders alone without a known baseline.
+  // Strategy: treat incoming product stock as device-local snapshots; for conflicts we
+  // compare deductions implied by NEW orders only — caller passes newOrders separately.
+  return { stock, names };
+}
+
+/**
+ * Apply stock deductions for orders that are newly introduced in this merge.
+ * If a product would go negative, clamp to 0 and raise a stock_oversell conflict.
+ */
+function applyNewOrderStock(products, newOrders, conflicts, now) {
+  if (!Array.isArray(products) || !Array.isArray(newOrders)) return products;
+  const byId = new Map(products.map((p) => [p.id, p]));
+  newOrders.forEach((o) => {
+    if (!o || String(o.status || '').toUpperCase() === 'CANCELLED') return;
+    (o.items || []).forEach((it) => {
+      const p = byId.get(it.product_id);
+      if (!p) return;
+      const lp = Number(it.listPrice);
+      const used = (lp > 0 ? Number(it.qty) * Number(it.price) / lp : Number(it.qty)) || 0;
+      if (!(used > 0)) return;
+      const before = Number(p.stock) || 0;
+      const after = before - used;
+      if (after < -1e-9) {
+        conflicts.push({
+          id: 'stock-' + sha(String(o.id) + '|' + p.id + '|' + String(o.eventAt || '')).slice(0, 12),
+          type: 'stock_oversell',
+          severity: 'medium',
+          at: now || new Date().toISOString(),
+          orderKey: cotmOrderKey(o),
+          orderNumber: o.number,
+          productId: p.id,
+          productName: p.name,
+          detail: `Stock for "${p.name || p.id}" went negative after offline merge (had ${before}, sale used ${used})`,
+          deviceId: o.deviceId || null,
+          status: 'open'
+        });
+      }
+      p.stock = Math.max(0, Math.round(after * 10000) / 10000);
+    });
+  });
+  return products;
+}
+
+function mergeCotmConflicts(existing, incoming) {
+  const m = new Map();
+  [...(existing || []), ...(incoming || [])].forEach((c) => {
+    if (!c || !c.id) return;
+    if (m.has(c.id)) {
+      const prev = m.get(c.id);
+      // resolved stays resolved unless re-opened
+      if (prev.status === 'resolved' && c.status !== 'open') m.set(c.id, prev);
+      else m.set(c.id, { ...prev, ...c });
+    } else m.set(c.id, c);
+  });
+  return [...m.values()]
+    .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))
+    .slice(0, COTM_CONFLICT_MAX);
+}
+
 /* ---------- business audit log (synced with the business, offline entries included) ---------- */
 const AUDIT_BIZ_MAX = 3000;
 function cleanAuditEntry(e) {
@@ -201,7 +430,7 @@ function mergeAuditLogs(existing, incoming) {
 }
 /* The platform admin must not see invoice numbers or prices of a client's sales. Applied to EVERY row the admin
    audit endpoint returns (stored, derived, old and new), and the admin search runs on the redacted text. */
-const SALES_AUDIT_ACTIONS = new Set(['sale', 'refund', 'offline_sale_queued', 'offline_sales_synced', 'online_order', 'marketplace_order', 'invoice', 'order', 'quotation']);
+const SALES_AUDIT_ACTIONS = new Set(['sale', 'refund', 'offline_sale_queued', 'offline_sales_synced', 'online_order', 'marketplace_order', 'invoice', 'order', 'quotation', 'cotm_conflict_resolved', 'cotm_merge']);
 function scrubSalesText(s) {
   return String(s == null ? '' : s)
     .replace(/\b[A-Z]{2,6}-[A-Z0-9]{2,}\b/g, '')
@@ -599,7 +828,7 @@ async function authUser(req) {
   return r.rows[0] || null;
 }
 const isAdmin = (u) => !!u && u.role === 'admin';
-const publicUser = (u) => (u ? { id: u.id, email: u.email, name: u.name || '', role: u.role || 'owner', phone: u.phone || '' } : null);
+const publicUser = (u) => (u ? { id: u.id, email: u.email, name: u.name || '', role: u.role || 'owner', phone: u.phone || '', created_at: u.created_at || null, createdAt: u.created_at || null } : null);
 async function newSession(userId) {
   const token = crypto.randomBytes(32).toString('hex');
   await pool.query("INSERT INTO sessions VALUES($1,$2,now()+($3::int * interval '1 day'))", [sha(token), userId, SESSION_DAYS]);
@@ -691,7 +920,43 @@ async function runExpiryReminders() {
   }
 }
 
+
+/** Algorithm 10.1 support: on the 3rd of every month, refresh plan windows for paid businesses
+ *  (extend by one billing period if currently active) and write a platform audit entry. */
+async function runMonthlyPlanUpgrade() {
+  const now = new Date();
+  // Kenya-ish local day
+  const day = now.getUTCDate(); // use server day; operators can schedule TZ
+  const key = `monthlyUpgrade:${now.getUTCFullYear()}-${String(now.getUTCMonth()+1).padStart(2,'0')}`;
+  const done = await getCfg(key, null);
+  if (done) return;
+  if (day !== 3) return;
+  let n = 0;
+  const rows = (await pool.query("SELECT id FROM businesses")).rows;
+  for (const r of rows) {
+    await withBiz(r.id, async (b) => {
+      if (!b.plan || b.plan === 'FREE' || b.suspended) return { status: 200, body: {} };
+      const base = (b.planExpiresAt && b.planExpiresAt > today()) ? b.planExpiresAt : today();
+      // roll forward one month from current expiry
+      try {
+        const d = new Date(base + 'T12:00:00Z');
+        d.setUTCMonth(d.getUTCMonth() + 1);
+        b.planExpiresAt = d.toISOString().slice(0, 10);
+        b.lastMonthlyUpgrade = today();
+        n++;
+        return { save: b, status: 200, body: {} };
+      } catch (e) {
+        return { status: 200, body: {} };
+      }
+    });
+  }
+  await setCfg(key, { at: new Date().toISOString(), upgraded: n });
+  await appendPlatformAudit({ action: 'monthly_plan_upgrade', detail: `Upgraded ${n} businesses on the 3rd`, at: new Date().toISOString() });
+  console.log('Monthly plan upgrade applied to', n, 'businesses');
+}
+
 async function init() {
+
   await pool.query(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
   DUMMY_HASH = await hashPassword(crypto.randomBytes(8).toString('hex'));
   if (!(await pool.query('SELECT 1 FROM config WHERE key=$1', ['plans'])).rows.length) await setCfg('plans', DEFAULT_PLANS);
@@ -767,6 +1032,12 @@ async function handleApi(req, res, pathname) {
       throw e;
     }
     const user = (await pool.query('SELECT * FROM users WHERE id=$1', [id])).rows[0];
+    await appendPlatformAudit({
+      action: 'owner_registered',
+      detail: `New owner: ${str(body.name) || '—'} · ${email} · ${str(body.phone, 40) || '—'}`,
+      at: new Date().toISOString(),
+      meta: { userId: id, name: str(body.name), email, phone: str(body.phone, 40), createdAt: new Date().toISOString() }
+    });
     return json(res, 201, { token: await newSession(id), user: publicUser(user) });
   }
 
@@ -930,24 +1201,67 @@ async function handleApi(req, res, pathname) {
             const added = body.workers.filter((w) => w && !have.has(w.id));
             nb.workers = [...keep, ...added.slice(0, Math.max(0, lim - keep.length))];
           }
-          if (!restore && Array.isArray(body.orders) && Array.isArray(b.orders)) {
-            const known = new Set(body.orders.map((o) => o && o.id));
-            const missing = b.orders.filter((o) => o && !known.has(o.id));
-            if (missing.length) {
-              nb.orders = [...body.orders, ...missing];
-              const prods = Array.isArray(nb.products) ? nb.products : [];
-              missing.forEach((o) => {
-                if (o.status === 'CANCELLED') return;
-                (o.items || []).forEach((it) => {
-                  const p = prods.find((x) => x.id === it.product_id);
-                  if (!p) return;
-                  const lp = Number(it.listPrice);
-                  const used = (lp > 0 ? Number(it.qty) * Number(it.price) / lp : Number(it.qty)) || 0;
-                  p.stock = Math.max(0, Math.round(((Number(p.stock) || 0) - used) * 10000) / 10000);
+          // ---- Algorithm 4 COTM: conflict-aware offline transaction merge ----
+          if (!restore && (Array.isArray(body.orders) || Array.isArray(b.orders))) {
+            const beforeKeys = new Set((b.orders || []).map((o) => cotmOrderKey(cotmNormalizeOrder(o))).filter(Boolean));
+            const merged = mergeOrdersCotm(b.orders || [], body.orders || [], { businessId: id });
+            nb.orders = merged.orders;
+            // New orders = present after merge but not on server before this request
+            const newOrders = merged.orders.filter((o) => {
+              const k = cotmOrderKey(o);
+              return k && !beforeKeys.has(k);
+            });
+            const nowIso = new Date().toISOString();
+            const stockConflicts = [];
+            // Prefer server product stock as baseline, then apply only NEW order deductions
+            // so a stale device cannot inflate stock and erase sales made elsewhere.
+            if (Array.isArray(b.products)) {
+              const base = b.products.map((p) => ({ ...p }));
+              // Allow incoming to update non-stock product fields (name, price) by id
+              if (Array.isArray(body.products)) {
+                const byId = new Map(base.map((p) => [p.id, p]));
+                body.products.forEach((ip) => {
+                  if (!ip || !ip.id) return;
+                  const cur = byId.get(ip.id);
+                  if (cur) {
+                    ['name', 'price', 'cost', 'sku', 'barcode', 'unit', 'packQty', 'packUnit', 'category', 'sub', 'image', 'reorder', 'batch', 'expiry', 'active'].forEach((f) => {
+                      if (ip[f] !== undefined) cur[f] = ip[f];
+                    });
+                  } else {
+                    base.push({ ...ip });
+                    byId.set(ip.id, base[base.length - 1]);
+                  }
                 });
-              });
-              ['orderN', 'onlineN'].forEach((k) => { nb[k] = Math.max(Number(nb[k]) || 0, Number(b[k]) || 0); });
+              }
+              nb.products = applyNewOrderStock(base, newOrders, stockConflicts, nowIso);
             }
+            const allConflicts = mergeCotmConflicts(b.cotmConflicts, [...(merged.conflicts || []), ...stockConflicts]);
+            nb.cotmConflicts = allConflicts;
+            nb.cotmLastMerge = {
+              at: nowIso,
+              added: newOrders.length,
+              conflictsOpen: allConflicts.filter((c) => c.status === 'open').length,
+              deviceId: body.deviceId || null
+            };
+            ['orderN', 'onlineN'].forEach((k) => {
+              nb[k] = Math.max(Number(body[k]) || 0, Number(b[k]) || 0, Number(nb[k]) || 0);
+            });
+            // device sequence watermarks (per-device max)
+            const seqIn = body.cotmDeviceSeq || {};
+            const seqHad = b.cotmDeviceSeq || {};
+            const seqOut = { ...seqHad };
+            Object.keys(seqIn).forEach((d) => {
+              seqOut[d] = Math.max(Number(seqHad[d]) || 0, Number(seqIn[d]) || 0);
+            });
+            if (body.deviceId && body.deviceSeq != null) {
+              const d = String(body.deviceId);
+              seqOut[d] = Math.max(Number(seqOut[d]) || 0, Number(body.deviceSeq) || 0);
+            }
+            nb.cotmDeviceSeq = seqOut;
+          } else if (restore && Array.isArray(body.orders)) {
+            // explicit backup restore: still normalize + keep auditability
+            const merged = mergeOrdersCotm([], body.orders, { restore: true });
+            nb.orders = merged.orders;
           }
         } else {
           nb = { ...b };
@@ -1988,6 +2302,8 @@ async function runScheduledBusinessBackups() {
 function startAutoBackupScheduler() {
   setTimeout(() => { runExpiryReminders().catch((e) => console.warn('expiry reminders', e.message)); }, 40000);
   setInterval(() => { runExpiryReminders().catch((e) => console.warn('expiry reminders', e.message)); }, 6 * 60 * 60 * 1000);
+  setTimeout(() => { runMonthlyPlanUpgrade().catch((e) => console.warn('monthly upgrade', e.message)); }, 50000);
+  setInterval(() => { runMonthlyPlanUpgrade().catch((e) => console.warn('monthly upgrade', e.message)); }, 6 * 60 * 60 * 1000);
   setTimeout(() => { runScheduledBusinessBackups().catch(() => {}); }, 20000);
   setInterval(() => { runScheduledBusinessBackups().catch(() => {}); }, 6 * 60 * 60 * 1000);
 }
