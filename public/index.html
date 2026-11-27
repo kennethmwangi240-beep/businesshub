@@ -2000,13 +2000,34 @@ let _pushPending = {};
 async function syncPushBiz(b){
   if(!SERVER_MODE || !API_TOKEN || !b || !b.id) return;
   b.updatedAt = new Date().toISOString();
+  try{
+    b.deviceId = cotmDeviceId();
+    b.deviceSeq = Number(localStorage.getItem('bh_device_seq')||0);
+    b.cotmDeviceSeq = Object.assign({}, b.cotmDeviceSeq||{}, {[b.deviceId]: b.deviceSeq});
+  }catch(e){}
   _pushPending[b.id] = b;
   _pushQueue = _pushQueue.then(async () => {
     const payload = _pushPending[b.id];
     if(!payload) return;
     delete _pushPending[b.id];
     try{
-      await api('/api/businesses/'+payload.id, {method:'PUT', body:payload});
+      const res = await api('/api/businesses/'+payload.id, {method:'PUT', body:payload});
+      // Apply server COTM result (merged orders + conflicts) back locally
+      if(res && res.business){
+        try{
+          const d=db();
+          const idx=(d.businesses||[]).findIndex(x=>x.id===res.business.id);
+          if(idx>=0){
+            const keepCart=d.businesses[idx].cart;
+            d.businesses[idx]=Object.assign({}, d.businesses[idx], res.business, {cart:keepCart});
+            save(d);
+            const open=((res.business.cotmConflicts)||[]).filter(c=>c&&c.status==='open');
+            if(open.length){
+              try{toast('⚠ '+open.length+' sync conflict(s) need review (Settings → Sync conflicts)')}catch(e){}
+            }
+          }
+        }catch(e){console.warn('cotm apply',e)}
+      }
     }catch(e){
       console.warn('syncPushBiz', e);
       if(String(e.message||'').includes('Not found')){
@@ -2655,15 +2676,64 @@ function migrateLegacyAudit(){
     Object.keys(touched).forEach(function(k){saveBiz(touched[k])});
   }catch(e){console.warn('migrateLegacyAudit',e)}
 }
+
+/* ========== Algorithm 4: COTM client — device identity, envelopes, offline queue ========== */
+function cotmDeviceId(){
+  try{
+    let id=localStorage.getItem('bh_device_id');
+    if(id&&/^dev_[A-Za-z0-9_-]{8,40}$/.test(id))return id;
+    id='dev_'+Math.random().toString(36).slice(2)+Date.now().toString(36);
+    localStorage.setItem('bh_device_id',id);
+    return id;
+  }catch(e){return 'dev_unknown'}
+}
+function cotmNextSeq(){
+  try{
+    const k='bh_device_seq';
+    let n=Number(localStorage.getItem(k)||0)+1;
+    localStorage.setItem(k,String(n));
+    return n;
+  }catch(e){return Date.now()%1000000}
+}
+function cotmIdempotencyKey(parts){
+  return String(parts.filter(Boolean).join('|')).slice(0,120);
+}
+/** Stamp a sale/order with COTM envelope fields (idempotent if already stamped). */
+function cotmStampOrder(order, extra){
+  if(!order||typeof order!=='object')return order;
+  const deviceId=cotmDeviceId();
+  const deviceSeq=order.deviceSeq!=null?order.deviceSeq:cotmNextSeq();
+  const eventAt=order.eventAt||order.at||new Date().toISOString();
+  const id=order.id||('ord_'+Math.random().toString(36).slice(2)+Date.now().toString(36));
+  order.id=id;
+  order.deviceId=order.deviceId||deviceId;
+  order.deviceSeq=deviceSeq;
+  order.eventAt=eventAt;
+  order.clientTs=order.clientTs||eventAt;
+  order.idempotencyKey=order.idempotencyKey||cotmIdempotencyKey([id,order.deviceId,deviceSeq,order.number,order.receipt]);
+  if(extra)Object.assign(order,extra);
+  return order;
+}
+function cotmOpenConflicts(b){
+  return ((b&&b.cotmConflicts)||[]).filter(c=>c&&c.status==='open');
+}
+
 function offlineQueue(){
   try{return JSON.parse(localStorage.getItem('bh_offline_sales')||'[]')}catch(e){return []}
 }
 function setOfflineQueue(q){localStorage.setItem('bh_offline_sales',JSON.stringify(q||[]))}
 function enqueueOfflineSale(sale,bizId){
   const q=offlineQueue();
+  cotmStampOrder(sale,{offline:true,queuedAt:new Date().toISOString()});
   if(bizId)sale.bizId=bizId;
+  // Idempotent enqueue: skip if same idempotencyKey already waiting
+  const ik=sale.idempotencyKey;
+  if(ik&&q.some(function(x){return x&&x.idempotencyKey===ik})){
+    pushAudit('offline_sale_queued', sale.number||'', {ref:sale.number||'',offline:true,pub:'duplicate offline enqueue ignored',businessId:bizId||undefined});
+    return;
+  }
   q.push(sale);setOfflineQueue(q);
-  pushAudit('offline_sale_queued', sale.number||'', {ref:sale.number||'',offline:true,pub:'saved on device while offline',businessId:bizId||undefined});
+  pushAudit('offline_sale_queued', sale.number||'', {ref:sale.number||'',offline:true,pub:'saved on device while offline · device '+cotmDeviceId(),businessId:bizId||undefined});
 }
 /* Make sure every queued offline sale is inside ITS business (not just whichever one is open). The queue is kept
    until the server has really received the data - see markOfflineSynced(). */
@@ -2674,13 +2744,19 @@ function flushOfflineSales(){
     const b=(sale.bizId&&(d.businesses||[]).find(function(x){return x.id===sale.bizId}))||biz();
     if(!b)return;
     if(!b.orders)b.orders=[];
-    if(b.orders.some(function(o){return o.id===sale.id||o.offlineId===sale.id}))return;
+    cotmStampOrder(sale);
+    const ik=sale.idempotencyKey;
+    if(b.orders.some(function(o){
+      return o&&(o.id===sale.id||o.offlineId===sale.id||(ik&&o.idempotencyKey===ik));
+    }))return;
     const copy=Object.assign({},sale);delete copy.bizId;
-    copy.offlineId=sale.id;copy.syncedAt=new Date().toISOString();
+    copy.offlineId=sale.id;
+    copy.syncedAt=new Date().toISOString();
+    copy.cotmFlushedAt=copy.syncedAt;
     b.orders.push(copy);touched[b.id]=b;n++;
   });
   Object.keys(touched).forEach(function(k){saveBiz(touched[k])});
-  if(n)toast(n+' offline sale(s) restored');
+  if(n)toast(n+' offline sale(s) restored (COTM)');
   return n;
 }
 /* Called by fullServerSync once every business push has been accepted by the server. */
@@ -2810,8 +2886,22 @@ function rememberMpesaCode(b,code,orderId){
 function requireSaleAuth(onOk){
   const b=biz();
   if(!b){toast('No business');return}
-  const worker=workerOnShift(b);
-  // --- Worker path: only worker password ---
+  /* After login, sales are authorised by the active session (owner or worker).
+     No per-sale password/PIN re-entry. High-risk ops still use approval flows. */
+  const cw = (typeof currentWorker==='function') ? currentWorker() : null;
+  const worker = (typeof workerOnShift==='function') ? workerOnShift(b) : null;
+  if(cw && cw.worker){
+    if(cw.worker.saleLocked||cw.worker.pinLocked||cw.worker.suspended){
+      openModal(`<h3 class="text-lg font-bold mb-2 text-red-700">Sale locked</h3>
+        <p class="text-sm text-slate-600 mb-3">Account locked for <b>${esc(cw.worker.name||'worker')}</b>. Ask the owner/admin to unlock.</p>
+        <button type="button" id="pinCancel" class="w-full py-2.5 rounded-xl border">Close</button>`);
+      document.getElementById('pinCancel').onclick=closeModal;
+      return;
+    }
+    S._servedBy={id:cw.worker.id,name:(cw.worker.firstName||cw.worker.name||''),role:cw.worker.role};
+    if(typeof onOk==='function')onOk();
+    return;
+  }
   if(worker){
     if(worker.saleLocked||worker.pinLocked){
       openModal(`<h3 class="text-lg font-bold mb-2 text-red-700">Sale locked</h3>
@@ -2820,43 +2910,24 @@ function requireSaleAuth(onOk){
       document.getElementById('pinCancel').onclick=closeModal;
       return;
     }
-    openModal(`<h3 class="text-lg font-bold mb-2">Confirm sale</h3>
-      <p class="text-sm text-slate-500 mb-1">Worker on shift: <b>${esc(worker.name||'')}</b></p>
-      <p class="text-xs text-slate-400 mb-3">Enter your worker password only (2 attempts).</p>
-      <input id="saleAuthPw" type="password" class="w-full border rounded-xl px-3 py-2.5 mb-2" placeholder="Worker password" autocomplete="current-password"/>
-      <p id="saleAuthErr" class="hidden text-sm text-red-600 mb-2"></p>
-      <button type="button" id="saleAuthOk" class="w-full py-3 rounded-xl text-white font-semibold" style="background:${S.accent()}">Confirm sale</button>
-      <button type="button" id="pinCancel" class="w-full py-2 text-sm text-slate-500 mt-2">Cancel</button>`);
-    document.getElementById('pinCancel').onclick=closeModal;
-    document.getElementById('saleAuthOk').onclick=function(){
-      const pw=(document.getElementById('saleAuthPw').value||'');
-      if(pw!==String(worker.password||'')){
-        worker.salePinFails=(Number(worker.salePinFails)||0)+1;
-        const left=Math.max(0,2-worker.salePinFails);
-        if(worker.salePinFails>=2){
-          worker.saleLocked=true;worker.pinLocked=true;
-          notifyAdminPinLock('worker_sale_lock','Worker '+(worker.name||'')+' locked after 2 wrong sale passwords');
-          saveBiz(b);
-          closeModal();
-          openModal(`<h3 class="text-lg font-bold text-red-700 mb-2">Sale locked</h3>
-            <p class="text-sm text-slate-600">2 wrong attempts. Admin/owner has been notified.</p>
-            <button type="button" id="pinCancel" class="w-full mt-3 py-2.5 rounded-xl border">Close</button>`);
-          document.getElementById('pinCancel').onclick=closeModal;
-          return;
-        }
-        saveBiz(b);
-        const err=document.getElementById('saleAuthErr');
-        if(err){err.textContent='Incorrect password. '+(left===1?'1 attempt left.':'');err.classList.remove('hidden')}
-        return;
-      }
-      worker.salePinFails=0;
-      S._servedBy={id:worker.id,name:(worker.firstName||worker.name||''),role:worker.role};
-      saveBiz(b);
-      closeModal();
-      if(typeof onOk==='function')onOk();
-    };
+    S._servedBy={id:worker.id,name:(worker.firstName||worker.name||''),role:worker.role};
+    if(typeof onOk==='function')onOk();
     return;
   }
+  // Owner session: auto-authorise sales (login already verified identity)
+  if(typeof currentUser==='function' && currentUser()){
+    if(b.pinLocked){
+      openModal(`<h3 class="text-lg font-bold mb-2 text-red-700">Sales PIN locked</h3>
+        <p class="text-sm text-slate-600 mb-3">Ask admin to unlock under Admin → Alerts.</p>
+        <button type="button" id="pinCancel" class="w-full py-2.5 rounded-xl border">Close</button>`);
+      document.getElementById('pinCancel').onclick=closeModal;
+      return;
+    }
+    S._servedBy={id:currentUser().id,name:currentUser().name||'Owner',role:'owner'};
+    if(typeof onOk==='function')onOk();
+    return;
+  }
+  // Fallback: if somehow no session, keep original PIN path
   // --- Owner path: sales PIN only (no second prompt) ---
   if(b.pinLocked){
     openModal(`<h3 class="text-lg font-bold mb-2 text-red-700">Sales PIN locked</h3>
@@ -3859,7 +3930,23 @@ function viewWorkerLogin(){
   </div></div>`;
 }
 
+function ownerLoginUnlocked(){
+  try{ return sessionStorage.getItem('bh_owner_unlock')==='1'; }catch(e){ return false; }
+}
+function setOwnerLoginUnlocked(v){
+  try{ if(v) sessionStorage.setItem('bh_owner_unlock','1'); else sessionStorage.removeItem('bh_owner_unlock'); }catch(e){}
+}
+/** Platform secret to reveal owner login (6 digits). Admin can override via platform.ownerLoginCode */
+function getOwnerUnlockCode(){
+  try{
+    const d=db();
+    const c=(d.platform&&d.platform.ownerLoginCode)||'';
+    if(/^\d{6}$/.test(String(c))) return String(c);
+  }catch(e){}
+  return '482917'; // default 6-digit secret — change in Admin → Platform
+}
 function viewLogin(){
+  const unlocked = ownerLoginUnlocked();
   return `<div class="min-h-screen flex items-center justify-center p-4 bg-slate-50">
   <div class="w-full max-w-md bg-white rounded-2xl border p-8 shadow-sm">
     <div class="flex items-center justify-between mb-4">
@@ -3868,6 +3955,7 @@ function viewLogin(){
     </div>
     <h1 class="text-2xl font-bold">Owner log in</h1>
     <p class="text-sm text-slate-500 mt-1">Business owners manage the full shop from this account. Use the same email and password on phone or computer — accounts are stored on the server when you use this website online.</p>
+    ${unlocked ? `
     <form id="loginForm" class="mt-6 space-y-4">
       <div>
         <label class="text-sm font-medium text-slate-700">Email</label>
@@ -3886,6 +3974,15 @@ function viewLogin(){
     </form>
     <p class="text-center text-sm mt-4"><button type="button" data-go="forgot" class="text-teal-700">Forgot password?</button></p>
     <p class="text-center text-sm mt-2 text-slate-500">No account? <button type="button" data-go="register" class="text-teal-700 font-medium">Create owner account</button></p>
+    ` : `
+    <div id="ownerUnlockBox" class="mt-6 space-y-3 p-4 rounded-xl bg-slate-100 border">
+      <p class="text-sm font-medium text-slate-700">Owner access is protected</p>
+      <p class="text-xs text-slate-500">Enter the 6-digit owner code to show the login form. Workers use Worker login below — no code needed.</p>
+      <input id="ownerUnlockCode" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]*" class="w-full border rounded-xl px-3 py-2.5 text-center text-lg tracking-widest" placeholder="••••••" autocomplete="off"/>
+      <p id="ownerUnlockErr" class="hidden text-sm text-red-600"></p>
+      <button type="button" id="ownerUnlockBtn" class="w-full py-2.5 rounded-xl border-2 border-teal-600 text-teal-700 font-semibold text-sm">Unlock owner login</button>
+    </div>
+    `}
     <div class="mt-6 pt-4 border-t text-center">
       <p class="text-xs text-slate-500 mb-2">Cashier or staff?</p>
       <button type="button" data-go="workerLogin" class="w-full py-2.5 rounded-xl border-2 border-slate-800 text-slate-800 font-semibold text-sm">Worker login (separate)</button>
@@ -5001,6 +5098,41 @@ function secStock(b,a){
 }
 
 
+
+/** Print barcode price tags for shelf labels (name, price, barcode). Opens printable sheet. */
+function printProductPriceTags(products){
+  const b=biz();
+  const list=(products||(b&&b.products)||[]).filter(p=>p&&p.active!==false);
+  if(!list.length){toast('No products');return}
+  const cur=(b&&b.currency)||'KES';
+  const tags=list.map(p=>{
+    const code=String(p.barcode||p.sku||'').trim();
+    const price=Number(p.price)||0;
+    const name=String(p.name||'').slice(0,48);
+    const bc=code?barcodeSvg(code.replace(/\D/g,'')||code,{height:40}):'';
+    return `<div class="tag"><div class="name">${esc(name)}</div><div class="price">${esc(cur)} ${price.toLocaleString('en-KE',{minimumFractionDigits:0,maximumFractionDigits:2})}</div><div class="bc">${bc||'<span class="muted">No barcode</span>'}</div><div class="code">${esc(code||'—')}</div></div>`;
+  }).join('');
+  const html=`<!DOCTYPE html><html><head><title>Price tags · ${esc((b&&b.name)||'')}</title>
+  <style>
+    @page{margin:8mm}
+    body{font-family:system-ui,sans-serif;margin:0;padding:8px}
+    .sheet{display:flex;flex-wrap:wrap;gap:6px}
+    .tag{width:48mm;min-height:28mm;border:1px dashed #94a3b8;border-radius:4px;padding:4px 6px;box-sizing:border-box;page-break-inside:avoid;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+    .name{font-size:11px;font-weight:600;line-height:1.2;max-height:2.4em;overflow:hidden}
+    .price{font-size:16px;font-weight:800;margin:2px 0}
+    .bc svg{max-width:100%;height:auto}
+    .code{font-size:9px;font-family:monospace;color:#334155}
+    .muted{font-size:9px;color:#94a3b8}
+    @media print{body{padding:0}.tag{border-style:solid;border-color:#cbd5e1}}
+  </style></head><body>
+  <div class="sheet">${tags}</div>
+  <script>window.onload=function(){setTimeout(function(){window.print()},200)}<\/script>
+  </body></html>`;
+  const w=window.open('','_blank','noopener,noreferrer');
+  if(!w){toast('Allow pop-ups to print tags');return}
+  w.document.write(html);w.document.close();
+}
+
 function secProducts(b,a){
   normalizeProductUnits(b);
   const q=(S.prodSearch||'').toLowerCase();
@@ -5101,6 +5233,7 @@ function secProducts(b,a){
     <div class="flex gap-2">
       <button type="button" id="genMissingSku" class="text-sm border px-3 py-2 rounded-xl bg-white">Generate missing SKUs</button>
       <button type="button" id="genMissingBarcode" class="text-sm border px-3 py-2 rounded-xl bg-white">Generate missing barcodes</button>
+      <button type="button" id="printPriceTags" class="text-sm border px-3 py-2 rounded-xl bg-white">🖨 Print price tags</button>
       <button type="button" id="autoImages" class="text-sm border px-3 py-2 rounded-xl bg-white">Auto-add images</button>
       <button type="button" id="saveAllProd" class="text-sm text-white px-3 py-2 rounded-xl" style="background:${a}">Save catalog</button>
     </div>
@@ -5301,6 +5434,7 @@ function secInvoiceDetail(b,a){
       <p class="text-xs text-slate-500">${esc(b.address||'')} ${esc(b.phone||'')}</p>
       <p class="text-sm mt-1 font-medium">RECEIPT</p>
       <p class="text-xs">${esc(o.number)} · ${esc(o.date)}</p>
+      <div class="mt-2 flex justify-center">${barcodeSvg(String(o.number||'').replace(/\D/g,'')||String(o.orderN||''),{height:36})}</div>
     </div>
     <div class="text-sm space-y-1 mb-3">
       ${(o.items||[]).map(it=>`<div class="flex justify-between gap-2"><span>${esc(it.name)} ×${fmtQty(it.unit||'pc',it.qty)}</span><span>${kes(it.price*it.qty)}</span></div>`).join('')}
@@ -6306,10 +6440,29 @@ function secSettings(b,a){
     const on=selected.includes(k);
     return `<button type="button" data-biz-cat="${k}" class="cat-chip ${on?'on':''}">${esc(CATALOG[k].label)}</button>`;
   }).join('');
+  const openC=cotmOpenConflicts(b);
+  const lastM=b.cotmLastMerge||null;
+  const confRows=openC.length?openC.slice(0,40).map(c=>`<div class="border rounded-xl p-3 text-sm space-y-1 ${c.severity==='high'?'border-red-200 bg-red-50':'border-amber-200 bg-amber-50'}">
+      <div class="flex flex-wrap justify-between gap-2">
+        <span class="font-semibold">${esc(c.type||'conflict')}</span>
+        <span class="text-xs uppercase tracking-wide ${c.severity==='high'?'text-red-700':'text-amber-800'}">${esc(c.severity||'medium')}</span>
+      </div>
+      <p class="text-slate-700">${esc(c.detail||'')}</p>
+      <p class="text-xs text-slate-500">${esc(c.orderNumber||'')} · ${esc(c.productName||'')} · ${esc(c.at?String(c.at).replace('T',' ').slice(0,19):'')}</p>
+      <button type="button" data-cotm-resolve="${esc(c.id)}" class="text-xs px-2 py-1 rounded-lg border bg-white font-medium">Mark resolved</button>
+    </div>`).join(''):'<p class="text-sm text-slate-500">No open conflicts. Offline sales from all tills merge automatically.</p>';
   return `<div class="space-y-6 max-w-xl">
   <div class="bg-white rounded-2xl border p-6 flex gap-4 items-center">
     ${logoHtml(b.name,a,64)}
     <div><p class="font-semibold text-lg">${esc(b.name)}</p><p class="text-sm text-slate-500">Auto logo from name · used on invoices</p></div>
+  </div>
+  <div class="bg-white rounded-2xl border p-6" id="cotmConflictsPanel">
+    <h3 class="font-semibold mb-1">Sync conflicts (COTM)</h3>
+    <p class="text-xs text-slate-500 mb-3">Algorithm 4 merges offline sales from every device using unique IDs, device sequence numbers and idempotency keys. Safe duplicates are dropped; stock oversells and reused payment codes are listed here for review — financial records are never silently overwritten.</p>
+    <p class="text-xs text-slate-600 mb-3">This device: <code class="bg-slate-100 px-1 rounded">${esc(cotmDeviceId())}</code>
+      ${lastM?` · Last merge: ${esc(String(lastM.at||'').replace('T',' ').slice(0,19))} · +${lastM.added||0} sale(s) · ${lastM.conflictsOpen||0} open`:' · Not merged yet'}
+      · Offline queue: ${offlineQueue().length}</p>
+    <div class="space-y-2 max-h-80 overflow-y-auto">${confRows}</div>
   </div>
   <div class="bg-white rounded-2xl border p-6">
     <h3 class="font-semibold mb-2">Categories</h3>
@@ -6679,13 +6832,16 @@ function viewAdmin(){
     <div class="bg-white rounded-2xl border overflow-x-auto">
       <table class="w-full text-sm min-w-[640px]">
         <thead class="bg-slate-50 text-left text-slate-500"><tr>
-          <th class="px-4 py-3">Name</th><th class="px-4 py-3">Email</th><th class="px-4 py-3">Businesses</th><th class="px-4 py-3">Actions</th>
+          <th class="px-4 py-3">Name</th><th class="px-4 py-3">Email</th><th class="px-4 py-3">Phone</th><th class="px-4 py-3">Created (day & time)</th><th class="px-4 py-3">Businesses</th><th class="px-4 py-3">Actions</th>
         </tr></thead>
         <tbody>${clients.map(u=>{
           const ub=businesses.filter(b=>b.ownerId===u.id);
-          return `<tr class="border-t ad-row" data-q="${esc(((u.name||'')+' '+(u.email||'')).toLowerCase())}">
+          const createdDisp=u.created_at||u.createdAt?(typeof keDT==='function'?keDT(u.created_at||u.createdAt):String(u.created_at||u.createdAt)):'—';
+          return `<tr class="border-t ad-row" data-q="${esc(((u.name||'')+' '+(u.email||'')+' '+(u.phone||'')).toLowerCase())}">
             <td class="px-4 py-3 font-medium">${esc(u.name)||'—'}</td>
             <td class="px-4 py-3 text-slate-600">${esc(u.email)}</td>
+            <td class="px-4 py-3 text-slate-600">${esc(u.phone)||'—'}</td>
+            <td class="px-4 py-3 text-xs text-slate-500">${esc(createdDisp)}</td>
             <td class="px-4 py-3">${ub.length} <span class="text-xs text-slate-400">(${ub.map(x=>x.name).join(', ')||'none'})</span></td>
             <td class="px-4 py-3">
               <div class="flex flex-wrap gap-2">
@@ -6694,7 +6850,7 @@ function viewAdmin(){
               </div>
             </td>
           </tr>`;
-        }).join('')||'<tr><td colspan="4" class="p-10 text-center text-slate-400">No clients registered yet</td></tr>'}
+        }).join('')||'<tr><td colspan="6" class="p-10 text-center text-slate-400">No clients registered yet</td></tr>'}
         </tbody>
       </table>
       <p class="text-xs text-slate-400 p-4">Client product, stock and sales data is private and not shown here.</p>
@@ -6703,15 +6859,17 @@ function viewAdmin(){
     body=`<div class="bg-white rounded-2xl border overflow-x-auto">
       <table class="w-full text-sm min-w-[720px]">
         <thead class="bg-slate-50 text-left text-slate-500"><tr>
-          <th class="px-4 py-3">Business</th><th class="px-4 py-3">Owner</th><th class="px-4 py-3">Plan</th><th class="px-4 py-3">Status</th><th class="px-4 py-3">Created</th><th class="px-4 py-3">Client data</th>
+          <th class="px-4 py-3">Business</th><th class="px-4 py-3">Client (name · email · phone)</th><th class="px-4 py-3">Plan</th><th class="px-4 py-3">Status</th><th class="px-4 py-3">Created (day & time)</th><th class="px-4 py-3">Actions</th>
         </tr></thead>
         <tbody>${businesses.map(b=>{
           const owner=d.users.find(u=>u.id===b.ownerId);
           const left=daysLeftInTrial(b);
           const ex=expiryInfo(b)||{};const trialLabel=(planIsPaid(b)?'Paid · ':'Trial · ')+(ex.expired?'Expired':(ex.ms!=null?expiryLeft(ex):''));
+          const createdRaw=b.createdAt||(owner&&owner.created_at)||'';
+          const createdDisp=createdRaw?(typeof keDT==='function'?keDT(createdRaw):String(createdRaw)):'—';
           return `<tr class="border-t ad-row">
             <td class="px-4 py-3 font-medium">${esc(b.name)}</td>
-            <td class="px-4 py-3 text-xs text-slate-500">${esc(owner&&owner.email)||'—'}</td>
+            <td class="px-4 py-3 text-xs text-slate-600"><div class="font-medium text-slate-800">${esc((owner&&owner.name)||b.ownerName||'—')}</div><div>${esc(owner&&owner.email)||esc(b.ownerEmail)||'—'}</div><div>${esc((owner&&owner.phone)||b.phone||'—')}</div></td>
             <td class="px-4 py-3"><select data-set-plan="${b.id}" class="border rounded-lg px-2 py-1 text-xs">
               ${Object.keys(plans).map(k=>`<option value="${k}" ${(b.plan||'FREE')===k?'selected':''}>${esc(plans[k].name)}</option>`).join('')}
             </select></td>
@@ -6781,6 +6939,10 @@ function viewAdmin(){
           <div><label class="font-medium">Website</label><input name="website" value="${esc(p.website)}" class="w-full border rounded-xl px-3 py-2 mt-1"/></div>
         </div>
         <div><label class="font-medium">Internal notes</label><textarea name="notes" rows="3" class="w-full border rounded-xl px-3 py-2 mt-1">${esc(p.notes)}</textarea></div>
+        <div><label class="font-medium">Owner login unlock code (6 digits)</label>
+          <input name="ownerLoginCode" value="${esc(p.ownerLoginCode||'482917')}" maxlength="6" inputmode="numeric" pattern="[0-9]{6}" class="w-full border rounded-xl px-3 py-2 mt-1" placeholder="482917"/>
+          <p class="text-xs text-slate-500 mt-1">Required on the Business Login screen before the owner email/password form is shown. Default 482917.</p>
+        </div>
         <button class="w-full py-3 rounded-xl text-white font-semibold ad-btn">Save my details</button>
       </form>
     </div>`;
@@ -7589,6 +7751,25 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.getAttribut
   const repPrint=document.getElementById('repPrint');if(repPrint)repPrint.onclick=()=>window.print();
   document.querySelectorAll('[data-lptheme]').forEach(el=>el.onclick=()=>{const t=el.dataset.lptheme.split(',');const root=document.getElementById('lpRoot');if(root){root.style.setProperty('--brand',t[0]);root.style.setProperty('--brand2',t[1])}document.querySelectorAll('[data-lptheme]').forEach(x=>x.classList.toggle('on',x===el))});
 
+  // Owner login unlock (6-digit secret)
+  const unlockBtn=document.getElementById('ownerUnlockBtn');
+  if(unlockBtn)unlockBtn.onclick=function(){
+    const inp=document.getElementById('ownerUnlockCode');
+    const err=document.getElementById('ownerUnlockErr');
+    const code=(inp&&inp.value||'').trim();
+    if(code===getOwnerUnlockCode()){
+      setOwnerLoginUnlocked(true);
+      try{ pushAudit && pushAudit('owner_login_unlocked','Owner login form revealed',{pub:'6-digit owner code accepted'}); }catch(e){}
+      render();
+      toast('Owner login unlocked');
+    }else{
+      if(err){err.textContent='Incorrect code';err.classList.remove('hidden')}
+      try{ pushAudit && pushAudit('owner_unlock_failed','Wrong owner unlock code',{pub:'failed attempt'}); }catch(e){}
+    }
+  };
+  const unlockInp=document.getElementById('ownerUnlockCode');
+  if(unlockInp)unlockInp.onkeydown=function(ev){ if(ev.key==='Enter'){ ev.preventDefault(); unlockBtn&&unlockBtn.click(); } };
+
   const lf=document.getElementById('loginForm');
   if(lf)lf.onsubmit=function(e){
     e.preventDefault();
@@ -8034,8 +8215,12 @@ render();
     }
     const order={id:uid(),number:'INV-'+String(b.orderN).padStart(4,'0'),date:today(),items,total,status:(payMethod==='Credit'?'CREDIT':'PAID'),
       method:payMethod.toLowerCase(),payMethod,phone,receipt,fulfillment,deliveryAddress:fulfillment==='delivery'?delivAddr:'',source:'pos',discountAmt:discountAmt,discountPct:subtotal>0?Math.round(discountAmt/subtotal*10000)/100:0,subtotal:subtotal,cashTendered:payMethod==='Cash'?(S._cashTendered||total):null,cashChange:payMethod==='Cash'?(S._cashChange||0):null,servedBy:S._servedBy||null,at:new Date().toISOString(),shiftId:(function(){try{const sb=S._servedBy&&S._servedBy.id;const cw=isWorkerMode()?currentWorker():null;const s=currentShift(b,sb||(cw&&cw.worker&&cw.worker.id)||null)||currentShift(b);return s?s.id:''}catch(e){return ''}})(),branchId:(biz()&&biz().currentBranchId)||'main'};S._servedBy=null;S.cartDiscount=0;
+    cotmStampOrder(order,{source:order.source||'pos'});
     if(payMethod==='M-Pesa')rememberMpesaCode(b,receipt,order.id);
-    if(!b.orders)b.orders=[];b.orders.push(order);b.cart=[];S.cartDiscount=0;saveBiz(b);if(!navigator.onLine){enqueueOfflineSale(Object.assign({},order),b.id);}pushAudit('sale',order.number,{ref:order.number,pub:(items.length+' item'+(items.length===1?'':'s')+' · '+payMethod.toLowerCase())});return order;
+    if(!b.orders)b.orders=[];
+    // local idempotency: never push the same envelope twice
+    if(!b.orders.some(function(o){return o&&(o.id===order.id||(order.idempotencyKey&&o.idempotencyKey===order.idempotencyKey))}))b.orders.push(order);
+    b.cart=[];S.cartDiscount=0;saveBiz(b);if(!navigator.onLine){enqueueOfflineSale(Object.assign({},order),b.id);}pushAudit('sale',order.number,{ref:order.number,pub:(items.length+' item'+(items.length===1?'':'s')+' · '+payMethod.toLowerCase()),deviceId:order.deviceId,deviceSeq:order.deviceSeq});return order;
   }
 
   
@@ -8335,6 +8520,20 @@ render();
     btn.onclick=()=>{const b=biz();const k=btn.getAttribute('data-biz-cat');
       let cats=(b.categories||[]).slice();if(cats.includes(k))cats=cats.filter(x=>x!==k);else cats.push(k);
       b.categories=cats;b.categoryLabel=cats.map(c=>CATALOG[c]?CATALOG[c].label:c).join(', ');saveBiz(b);render()}});
+  document.querySelectorAll('[data-cotm-resolve]').forEach(function(btn){
+    btn.onclick=function(){
+      const id=btn.getAttribute('data-cotm-resolve');
+      const b=biz();if(!b||!id)return;
+      b.cotmConflicts=(b.cotmConflicts||[]).map(function(c){
+        if(c&&c.id===id)return Object.assign({},c,{status:'resolved',resolvedAt:new Date().toISOString(),resolvedBy:(currentUser()&&currentUser().email)||'owner'});
+        return c;
+      });
+      saveBiz(b);
+      try{pushAudit('cotm_conflict_resolved',id,{pub:'sync conflict marked resolved'})}catch(e){}
+      toast('Conflict marked resolved');
+      render();
+    };
+  });
   const applyCats=document.getElementById('applyCats');
   if(applyCats)applyCats.onclick=()=>{const b=biz();const before=b.products.length;
     b.products=mergeProducts(b.products,productsFromCategories(b.categories||[]),b.deletedProducts);saveBiz(b);render();
@@ -9319,6 +9518,15 @@ render();
     (b.products||[]).forEach(p=>{if(!p.sku){p.sku=genSKU(b,p.name);n++}});
     saveBiz(b);toast(n+' SKU(s) generated');render();
   };
+  const printPriceTags=document.getElementById('printPriceTags');
+  if(printPriceTags)printPriceTags.onclick=()=>{
+    const b=biz();if(!b)return;
+    const q=(S.prodSearch||'').toLowerCase().trim();
+    let list=(b.products||[]).filter(p=>p.active!==false);
+    if(q)list=list.filter(p=>((p.name||'')+(p.sku||'')+(p.barcode||'')+(p.sub||'')+(p.category||'')).toLowerCase().includes(q));
+    if(!list.length){toast('No products to print');return}
+    printProductPriceTags(list);
+  };
   const genMissingBarcode=document.getElementById('genMissingBarcode');
   if(genMissingBarcode)genMissingBarcode.onclick=()=>{
     const b=biz();let n=0;
@@ -9541,7 +9749,7 @@ render();
   const platformForm=document.getElementById('platformForm');
   if(platformForm)platformForm.onsubmit=e=>{e.preventDefault();const fd=new FormData(platformForm);const d=db();
     if(!d.platform)d.platform={};
-    ['company','ownerName','email','phone','address','city','country','mpesaTill','paybill','bankName','bankAccount','supportEmail','website','notes'].forEach(k=>d.platform[k]=fd.get(k)||'');
+    ['company','ownerName','email','phone','address','city','country','mpesaTill','paybill','bankName','bankAccount','supportEmail','website','notes','ownerLoginCode'].forEach(k=>d.platform[k]=fd.get(k)||''); if(d.platform.ownerLoginCode && !/^\d{6}$/.test(String(d.platform.ownerLoginCode))) d.platform.ownerLoginCode='482917';
     if(d.platform.email)d.adminEmail=String(d.platform.email).toLowerCase().trim();
     save(d);
     if(SERVER_MODE){
@@ -9717,7 +9925,21 @@ function tpBuild(o,b,cols){
   if(o.cashTendered)row('Cash',String(money(o.cashTendered)));
   if(o.cashTendered)row('Change',String(money(o.cashChange||0)));
   if(o.servedBy)ln('Served by: '+o.servedBy.name);
-  raw(27,97,1);ln('');ln('Thank you!');ln(b.name||'');
+  raw(27,97,1);ln('');
+  // Receipt barcode (Code128 subset B via ESC/POS GS k m)
+  try{
+    const code=String(o.number||o.id||'').replace(/[^A-Za-z0-9\-]/g,'').slice(0,24);
+    if(code){
+      const bytes=[];
+      for(let i=0;i<code.length;i++)bytes.push(code.charCodeAt(i));
+      raw(29,104,60); // barcode height
+      raw(29,119,2);  // module width
+      raw(29,72,2);   // HRI below
+      raw(29,107,73,bytes.length,...bytes); // Code128
+      ln('');
+    }
+  }catch(e){}
+  ln('Thank you!');ln(b.name||'');
   raw(10,10,10,10);raw(29,86,66,0);  // feed + partial cut
   return new Uint8Array(out);
 }
@@ -9897,12 +10119,21 @@ function scanRegisterModal(code,stock){
 
 setAccent('#0d9488');
 const boot=db();
-if(boot.session){
-  const u=boot.users.find(x=>x.id===boot.session);
-  if(u&&(u.role==='admin'||u.email===(boot.adminEmail||'admin@businesshub.ke'))){S.view='admin';S.adminTab='overview'}
-  else if(myBusinesses().length){S.view='app';S.appView='dashboard'}
-  else S.view='onboard';
-}else S.view='landing';
+/* Algorithm 10.1 / cold start: system always opens at Home (landing). Valid sessions resume to dashboard after Home is shown once, or via Business Login. */
+try{
+  const cold = !sessionStorage.getItem('bh_session_warm');
+  sessionStorage.setItem('bh_session_warm','1');
+  if(cold){
+    S.view='landing';
+    // clear any in-progress cart noise on power-cycle feel
+    try{ const b=biz(); if(b&&Array.isArray(b.cart)&&b.cart.length&&!navigator.onLine){ /* keep offline cart */ } }catch(e){}
+  }else if(boot.session){
+    const u=boot.users.find(x=>x.id===boot.session);
+    if(u&&(u.role==='admin'||u.email===(boot.adminEmail||'admin@businesshub.ke'))){S.view='admin';S.adminTab='overview'}
+    else if(myBusinesses().length){S.view='app';S.appView='dashboard'}
+    else S.view='onboard';
+  }else S.view='landing';
+}catch(e){ S.view = boot.session ? 'app' : 'landing'; }
 try{const g=new URLSearchParams(location.search).get('go');if(g&&S.view==='app'&&['dashboard','shop','stock','invoices','reports','expenses','onlineorders'].includes(g))S.appView=g}catch(e){}
 render(); // show the app straight away; never wait on the network (a slow connection used to leave a blank screen)
 // Hard refresh / first load: auto sync to and from server when online
