@@ -1,3 +1,12 @@
+# Receipt lookup barcode (bottom of receipt)
+
+- Each receipt prints a barcode at the **bottom** encoding a unique transaction lookup key:
+  NXR|store|register|txnId|yyyymmddHHmm
+- The code is a **database key only** (not the full item list or payment payload).
+- Scanning it in the POS opens the full sale under Invoices.
+- Thermal printers print the same Code128 key under "Scan to look up sale".
+- On-screen SVG barcodes now support alphanumeric characters for these keys.
+
 # Algorithm 4 — Conflict-Aware Offline Transaction Merge (COTM)
 
 ## Design
