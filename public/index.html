@@ -4062,14 +4062,85 @@ function setOwnerLoginUnlocked(v){
   try{ window.__bhOwnerUnlock = !!v; }catch(e){}
   try{ sessionStorage.removeItem('bh_owner_unlock'); }catch(e){} // legacy key — never keep unlock across restarts
 }
-/** Platform secret to reveal owner login (6 digits). Admin can override via platform.ownerLoginCode */
+const OWNER_UNLOCK_MAX_TRIES=3;
+const OWNER_UNLOCK_LOCK_MS=5*60*1000; // 5 minutes after 3 wrong tries
+function ownerUnlockFailState(){
+  try{
+    const raw=sessionStorage.getItem('bh_owner_unlock_fail');
+    if(!raw)return {fails:0,lockedUntil:0};
+    const o=JSON.parse(raw);
+    return {fails:Number(o.fails)||0,lockedUntil:Number(o.lockedUntil)||0};
+  }catch(e){return {fails:0,lockedUntil:0}}
+}
+function setOwnerUnlockFailState(s){
+  try{ sessionStorage.setItem('bh_owner_unlock_fail', JSON.stringify(s)); }catch(e){}
+}
+function clearOwnerUnlockFails(){ try{ sessionStorage.removeItem('bh_owner_unlock_fail'); }catch(e){} }
+function ownerUnlockLocked(){
+  const s=ownerUnlockFailState();
+  if(s.lockedUntil && Date.now()<s.lockedUntil) return s.lockedUntil;
+  if(s.lockedUntil && Date.now()>=s.lockedUntil){ clearOwnerUnlockFails(); return 0; }
+  return 0;
+}
+function recordOwnerUnlockFail(){
+  const s=ownerUnlockFailState();
+  const fails=(s.fails||0)+1;
+  if(fails>=OWNER_UNLOCK_MAX_TRIES){
+    setOwnerUnlockFailState({fails:fails,lockedUntil:Date.now()+OWNER_UNLOCK_LOCK_MS});
+    return {fails:fails,locked:true,left:0};
+  }
+  setOwnerUnlockFailState({fails:fails,lockedUntil:0});
+  return {fails:fails,locked:false,left:OWNER_UNLOCK_MAX_TRIES-fails};
+}
+/** Owner's personal 6-digit secret (set in Settings). Falls back to admin platform default. */
+function getPersonalOwnerUnlockCode(){
+  try{
+    const c=localStorage.getItem('bh_owner_secret_code');
+    if(/^\d{6}$/.test(String(c||''))) return String(c);
+  }catch(e){}
+  try{
+    const d=db();
+    const u=(d.users||[]).find(x=>x.id===d.session);
+    if(u&&/^\d{6}$/.test(String(u.ownerUnlockCode||''))) return String(u.ownerUnlockCode);
+  }catch(e){}
+  return '';
+}
+function setPersonalOwnerUnlockCode(code){
+  code=String(code||'').trim();
+  if(!/^\d{6}$/.test(code)) throw new Error('Code must be exactly 6 digits');
+  try{ localStorage.setItem('bh_owner_secret_code', code); }catch(e){}
+  try{
+    const d=db();
+    if(d.session){
+      const u=(d.users||[]).find(x=>x.id===d.session);
+      if(u){ u.ownerUnlockCode=code; save(d); }
+    }
+  }catch(e){}
+  return code;
+}
+function clearPersonalOwnerUnlockCode(){
+  try{ localStorage.removeItem('bh_owner_secret_code'); }catch(e){}
+  try{
+    const d=db();
+    if(d.session){
+      const u=(d.users||[]).find(x=>x.id===d.session);
+      if(u){ delete u.ownerUnlockCode; save(d); }
+    }
+  }catch(e){}
+}
+/** Effective code: owner's own secret if set, else admin platform default, else built-in default. */
 function getOwnerUnlockCode(){
+  const personal=getPersonalOwnerUnlockCode();
+  if(personal) return personal;
   try{
     const d=db();
     const c=(d.platform&&d.platform.ownerLoginCode)||'';
     if(/^\d{6}$/.test(String(c))) return String(c);
   }catch(e){}
-  return '482917'; // default 6-digit secret — change in Admin → Platform
+  return '482917'; // default until admin or owner changes it
+}
+function hasCustomOwnerSecret(){
+  return !!getPersonalOwnerUnlockCode();
 }
 function viewLogin(){
   const unlocked = ownerLoginUnlocked();
@@ -4101,12 +4172,14 @@ function viewLogin(){
     <p class="text-center text-sm mt-4"><button type="button" data-go="forgot" class="text-teal-700">Forgot password?</button></p>
     <p class="text-center text-sm mt-2 text-slate-500">No account? <button type="button" data-go="register" class="text-teal-700 font-medium">Create owner account</button></p>
     ` : `
-    <div id="ownerUnlockBox" class="mt-6 space-y-3 p-4 rounded-xl bg-slate-100 border">
-      <p class="text-sm font-medium text-slate-700">Owner access is protected</p>
-      <p class="text-xs text-slate-500">Enter the 6-digit owner code to show the login form. Required every time the app starts (computer reopen). Workers use Worker login below — no code needed.</p>
+        <div id="ownerUnlockBox" class="mt-6 space-y-3 p-4 rounded-xl bg-slate-100 border">
+      <p class="text-sm font-semibold text-slate-800">Owner access</p>
+      <p class="text-xs text-slate-500">Enter the 6-digit owner secret to show the login form. Required every time the app starts. After login you can set your own code under Settings. Workers use Worker login below — no code needed.</p>
       <input id="ownerUnlockCode" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]*" class="w-full border rounded-xl px-3 py-2.5 text-center text-lg tracking-widest" placeholder="••••••" autocomplete="off"/>
       <p id="ownerUnlockErr" class="hidden text-sm text-red-600"></p>
+      <p id="ownerUnlockTries" class="text-xs text-slate-500"></p>
       <button type="button" id="ownerUnlockBtn" class="w-full py-2.5 rounded-xl border-2 border-teal-600 text-teal-700 font-semibold text-sm">Unlock owner login</button>
+      <p class="text-[11px] text-slate-400 text-center">3 attempts allowed. After that, wait 5 minutes or use the admin default from your platform admin.</p>
     </div>
     `}
     <div class="mt-6 pt-4 border-t text-center">
@@ -6793,6 +6866,26 @@ function secSettings(b,a){
     ${logoHtml(b.name,a,64)}
     <div><p class="font-semibold text-lg">${esc(b.name)}</p><p class="text-sm text-slate-500">Auto logo from name · used on invoices</p></div>
   </div>
+
+  <div class="bg-white rounded-2xl border p-6" id="ownerSecretPanel">
+    <h3 class="font-semibold mb-1">Owner login secret code</h3>
+    <p class="text-xs text-slate-500 mb-3">This 6-digit code hides the owner login form from staff. Admin may give you a default first; set <b>your own</b> code below and confirm it. Wrong unlock attempts are limited to 3.</p>
+    <p class="text-xs mb-3 ${hasCustomOwnerSecret()?'text-emerald-700':'text-amber-700'}">${hasCustomOwnerSecret()?'You are using your personal secret code.':'You are still using the admin/default code — set your own below.'}</p>
+    <form id="ownerSecretForm" class="space-y-3 text-sm">
+      <div>
+        <label class="text-xs text-slate-500">New 6-digit code</label>
+        <input name="code" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required class="w-full border rounded-xl px-3 py-2.5 mt-1 text-center tracking-widest" placeholder="••••••" autocomplete="new-password"/>
+      </div>
+      <div>
+        <label class="text-xs text-slate-500">Confirm code</label>
+        <input name="code2" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required class="w-full border rounded-xl px-3 py-2.5 mt-1 text-center tracking-widest" placeholder="••••••" autocomplete="new-password"/>
+      </div>
+      <p id="ownerSecretErr" class="hidden text-sm text-red-600"></p>
+      <button type="submit" class="w-full py-2.5 rounded-xl text-white font-semibold" style="background:${a}">Save my secret code</button>
+    </form>
+    <button type="button" id="ownerSecretResetBtn" class="mt-3 w-full py-2 rounded-xl border text-sm text-slate-600">Reset to admin default code</button>
+  </div>
+
   <div class="bg-white rounded-2xl border p-6" id="cotmConflictsPanel">
     <h3 class="font-semibold mb-1">Sync conflicts (COTM)</h3>
     <p class="text-xs text-slate-500 mb-3">Algorithm 4 merges offline sales from every device using unique IDs, device sequence numbers and idempotency keys. Safe duplicates are dropped; stock oversells and reused payment codes are listed here for review — financial records are never silently overwritten.</p>
@@ -8104,22 +8197,89 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.getAttribut
 
   // Owner login unlock (6-digit secret)
   const unlockBtn=document.getElementById('ownerUnlockBtn');
+  const unlockTries=document.getElementById('ownerUnlockTries');
+  function refreshUnlockTriesUI(){
+    const lockedUntil=ownerUnlockLocked();
+    const s=ownerUnlockFailState();
+    if(unlockTries){
+      if(lockedUntil){
+        const mins=Math.ceil((lockedUntil-Date.now())/60000);
+        unlockTries.textContent='Too many attempts. Try again in about '+mins+' minute(s).';
+      }else if(s.fails>0){
+        unlockTries.textContent=(OWNER_UNLOCK_MAX_TRIES-s.fails)+' attempt(s) left';
+      }else{
+        unlockTries.textContent='3 attempts allowed';
+      }
+    }
+    if(unlockBtn){
+      unlockBtn.disabled=!!lockedUntil;
+      if(lockedUntil) unlockBtn.textContent='Locked — try later';
+      else unlockBtn.textContent='Unlock owner login';
+    }
+  }
+  refreshUnlockTriesUI();
   if(unlockBtn)unlockBtn.onclick=function(){
     const inp=document.getElementById('ownerUnlockCode');
     const err=document.getElementById('ownerUnlockErr');
+    const lockedUntil=ownerUnlockLocked();
+    if(lockedUntil){
+      const mins=Math.ceil((lockedUntil-Date.now())/60000);
+      if(err){err.textContent='Locked after 3 wrong tries. Wait '+mins+' minute(s) or ask admin for the default code.';err.classList.remove('hidden')}
+      refreshUnlockTriesUI();
+      return;
+    }
     const code=(inp&&inp.value||'').trim();
+    if(!/^\d{6}$/.test(code)){
+      if(err){err.textContent='Enter the 6-digit code';err.classList.remove('hidden')}
+      return;
+    }
     if(code===getOwnerUnlockCode()){
+      clearOwnerUnlockFails();
       setOwnerLoginUnlocked(true);
       try{ pushAudit && pushAudit('owner_login_unlocked','Owner login form revealed',{pub:'6-digit owner code accepted'}); }catch(e){}
       render();
       toast('Owner login unlocked');
     }else{
-      if(err){err.textContent='Incorrect code';err.classList.remove('hidden')}
-      try{ pushAudit && pushAudit('owner_unlock_failed','Wrong owner unlock code',{pub:'failed attempt'}); }catch(e){}
+      const r=recordOwnerUnlockFail();
+      if(err){
+        err.textContent=r.locked?('Incorrect code. Locked for 5 minutes after 3 attempts.'):('Incorrect code. '+r.left+' attempt(s) left.');
+        err.classList.remove('hidden');
+      }
+      refreshUnlockTriesUI();
+      try{ pushAudit && pushAudit('owner_unlock_failed','Wrong owner unlock code',{pub:'failed attempt '+r.fails}); }catch(e){}
     }
   };
   const unlockInp=document.getElementById('ownerUnlockCode');
   if(unlockInp)unlockInp.onkeydown=function(ev){ if(ev.key==='Enter'){ ev.preventDefault(); unlockBtn&&unlockBtn.click(); } };
+
+  const ownerSecretForm=document.getElementById('ownerSecretForm');
+  if(ownerSecretForm)ownerSecretForm.onsubmit=function(e){
+    e.preventDefault();
+    const fd=new FormData(ownerSecretForm);
+    const c=String(fd.get('code')||'').trim();
+    const c2=String(fd.get('code2')||'').trim();
+    const err=document.getElementById('ownerSecretErr');
+    if(!/^\d{6}$/.test(c)){ if(err){err.textContent='Code must be exactly 6 digits';err.classList.remove('hidden')} return; }
+    if(c!==c2){ if(err){err.textContent='Codes do not match — confirm carefully';err.classList.remove('hidden')} return; }
+    try{
+      setPersonalOwnerUnlockCode(c);
+      clearOwnerUnlockFails();
+      try{ pushAudit && pushAudit('owner_secret_changed','Owner set personal unlock code',{pub:'secret updated'}); }catch(e){}
+      toast('Your owner secret code is saved. Use it next time you open owner login.');
+      render();
+    }catch(ex){
+      if(err){err.textContent=ex.message||String(ex);err.classList.remove('hidden')}
+    }
+  };
+  const ownerSecretResetBtn=document.getElementById('ownerSecretResetBtn');
+  if(ownerSecretResetBtn)ownerSecretResetBtn.onclick=function(){
+    if(!confirm('Reset to the admin default secret code? Your personal code will be removed on this device.'))return;
+    clearPersonalOwnerUnlockCode();
+    clearOwnerUnlockFails();
+    try{ pushAudit && pushAudit('owner_secret_reset','Owner reset unlock code to admin default',{pub:'secret reset'}); }catch(e){}
+    toast('Using admin default code again');
+    render();
+  };
 
   const lf=document.getElementById('loginForm');
   if(lf)lf.onsubmit=function(e){
