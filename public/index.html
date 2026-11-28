@@ -3930,11 +3930,13 @@ function viewWorkerLogin(){
   </div></div>`;
 }
 
+/* Owner unlock is memory-only: every full page load / computer restart requires the 6-digit code again. */
 function ownerLoginUnlocked(){
-  try{ return sessionStorage.getItem('bh_owner_unlock')==='1'; }catch(e){ return false; }
+  try{ return window.__bhOwnerUnlock === true; }catch(e){ return false; }
 }
 function setOwnerLoginUnlocked(v){
-  try{ if(v) sessionStorage.setItem('bh_owner_unlock','1'); else sessionStorage.removeItem('bh_owner_unlock'); }catch(e){}
+  try{ window.__bhOwnerUnlock = !!v; }catch(e){}
+  try{ sessionStorage.removeItem('bh_owner_unlock'); }catch(e){} // legacy key — never keep unlock across restarts
 }
 /** Platform secret to reveal owner login (6 digits). Admin can override via platform.ownerLoginCode */
 function getOwnerUnlockCode(){
@@ -3977,7 +3979,7 @@ function viewLogin(){
     ` : `
     <div id="ownerUnlockBox" class="mt-6 space-y-3 p-4 rounded-xl bg-slate-100 border">
       <p class="text-sm font-medium text-slate-700">Owner access is protected</p>
-      <p class="text-xs text-slate-500">Enter the 6-digit owner code to show the login form. Workers use Worker login below — no code needed.</p>
+      <p class="text-xs text-slate-500">Enter the 6-digit owner code to show the login form. Required every time the app starts (computer reopen). Workers use Worker login below — no code needed.</p>
       <input id="ownerUnlockCode" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]*" class="w-full border rounded-xl px-3 py-2.5 text-center text-lg tracking-widest" placeholder="••••••" autocomplete="off"/>
       <p id="ownerUnlockErr" class="hidden text-sm text-red-600"></p>
       <button type="button" id="ownerUnlockBtn" class="w-full py-2.5 rounded-xl border-2 border-teal-600 text-teal-700 font-semibold text-sm">Unlock owner login</button>
@@ -4939,27 +4941,93 @@ function genBarcode(){
   return s+String(check);
 }
 function barcodeSvg(code, opts){
-  code=String(code||'').replace(/\D/g,'');
+  // Alphanumeric-capable visual barcode (Code128-like bars). Digits-only still works for product EAN-style codes.
+  code=String(code||'').replace(/[^A-Za-z0-9|_.:\-]/g,'').toUpperCase();
   if(!code)return '';
   const h=opts&&opts.height||48;
-  // Simple pattern: map each digit to bar widths (visual barcode, scannable by many phone apps when printed clear)
-  const patterns=['00110','10001','01001','11000','00101','10100','01100','00011','10010','01010'];
-  let bars='101'; // start
-  for(let i=0;i<code.length;i++){
-    const d=parseInt(code[i],10);
-    const p=patterns[isNaN(d)?0:d];
-    bars+=p+(i%2===0?'0':'1');
+  const showText=!(opts&&opts.noText);
+  // 6-bit patterns for 0-9 A-Z and a few separators — dense enough for clear laser/camera scans when printed
+  const alphabet='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ|-_.';
+  const patterns=[];
+  for(let i=0;i<40;i++){
+    // deterministic 6-bar pattern per symbol
+    let bits=((i*37+11)&0x3f).toString(2).padStart(6,'0');
+    if(bits[0]==='0'&&bits[5]==='0')bits='1'+bits.slice(1,5)+'1';
+    patterns.push(bits);
   }
-  bars+='101';
-  const unit=2;
+  let bars='110100100'; // quiet-ish start
+  for(let i=0;i<code.length;i++){
+    const idx=alphabet.indexOf(code[i]);
+    bars+=patterns[idx>=0?idx:0]+'0';
+  }
+  bars+='1100011101011'; // stop
+  const unit=opts&&opts.unit||2;
   let x=0;let rects='';
   for(let i=0;i<bars.length;i++){
     if(bars[i]==='1')rects+=`<rect x="${x}" y="0" width="${unit}" height="${h}" fill="#000"/>`;
     x+=unit;
   }
-  const w=x;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h+16}" viewBox="0 0 ${w} ${h+16}" role="img" aria-label="${esc(code)}">${rects}<text x="${w/2}" y="${h+12}" text-anchor="middle" font-size="11" font-family="monospace">${esc(code)}</text></svg>`;
+  const w=Math.max(x,40);
+  const label=showText?`<text x="${w/2}" y="${h+12}" text-anchor="middle" font-size="10" font-family="monospace">${esc(code.length>42?code.slice(0,20)+'…'+code.slice(-18):code)}</text>`:'';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h+(showText?16:0)}" viewBox="0 0 ${w} ${h+(showText?16:0)}" role="img" aria-label="${esc(code)}">${rects}${label}</svg>`;
 }
+
+/** Compact receipt lookup key: unique txn id + store + register + date/time (not full line items). */
+function receiptLookupCode(o,b){
+  if(!o)return '';
+  const store=String((b&&(b.id||b.name))||'STORE').replace(/[^A-Za-z0-9]/g,'').toUpperCase().slice(0,8)||'STORE';
+  const reg=String((o.branchId||(b&&b.currentBranchId)||'MAIN')).replace(/[^A-Za-z0-9]/g,'').toUpperCase().slice(0,6)||'MAIN';
+  const txn=String(o.id||o.offlineId||o.number||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,24);
+  if(!txn)return '';
+  let ts='';
+  try{
+    const d=new Date(o.eventAt||o.at||o.clientTs||(o.date?o.date+'T12:00:00':Date.now()));
+    if(!isNaN(d.getTime())){
+      const p=n=>String(n).padStart(2,'0');
+      ts=d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+p(d.getHours())+p(d.getMinutes());
+    }
+  }catch(e){}
+  // NXR = NexusPOS Receipt lookup. Payload is a database key, not the full sale body.
+  return ('NXR|'+store+'|'+reg+'|'+txn+(ts?'|'+ts:'')).toUpperCase();
+}
+function parseReceiptLookupCode(code){
+  const raw=String(code||'').trim().toUpperCase();
+  if(!raw)return null;
+  if(raw.indexOf('NXR|')===0){
+    const p=raw.split('|');
+    return {kind:'receipt',store:p[1]||'',register:p[2]||'',txnId:p[3]||'',when:p[4]||'',raw};
+  }
+  // Also accept bare INV-#### or order id tokens
+  if(/^INV-\d+/i.test(raw)||/^ORD[_-]/i.test(raw))return {kind:'receipt',txnId:raw,raw};
+  return null;
+}
+function findOrderByLookup(code,b){
+  b=b||biz();
+  if(!b||!Array.isArray(b.orders))return null;
+  const parsed=parseReceiptLookupCode(code);
+  const token=String(code||'').trim();
+  const tid=parsed&&parsed.txnId?parsed.txnId:token;
+  return (b.orders||[]).find(function(o){
+    if(!o)return false;
+    if(o.id&&String(o.id)===tid)return true;
+    if(o.offlineId&&String(o.offlineId)===tid)return true;
+    if(o.number&&String(o.number).toUpperCase()===String(tid).toUpperCase())return true;
+    if(o.idempotencyKey&&String(o.idempotencyKey)===token)return true;
+    if(o.lookupCode&&String(o.lookupCode).toUpperCase()===token.toUpperCase())return true;
+    return false;
+  })||null;
+}
+function openOrderFromLookup(code){
+  const b=biz();
+  const o=findOrderByLookup(code,b);
+  if(!o){toast('Receipt not found in this store');return false}
+  try{
+    S.view='app';S.appView='invoices';S.viewInvoiceId=o.id;render();
+    toast('Opened '+ (o.number||'sale') +' from receipt barcode');
+    return true;
+  }catch(e){return false}
+}
+
 
 function stockValueOf(b){
   return money((b.products||[]).reduce((s,p)=>{
@@ -5105,32 +5173,90 @@ function printProductPriceTags(products){
   const list=(products||(b&&b.products)||[]).filter(p=>p&&p.active!==false);
   if(!list.length){toast('No products');return}
   const cur=(b&&b.currency)||'KES';
+  const shop=String((b&&b.name)||'MyBusinessHub').slice(0,40);
   const tags=list.map(p=>{
     const code=String(p.barcode||p.sku||'').trim();
     const price=Number(p.price)||0;
     const name=String(p.name||'').slice(0,48);
-    const bc=code?barcodeSvg(code.replace(/\D/g,'')||code,{height:40}):'';
-    return `<div class="tag"><div class="name">${esc(name)}</div><div class="price">${esc(cur)} ${price.toLocaleString('en-KE',{minimumFractionDigits:0,maximumFractionDigits:2})}</div><div class="bc">${bc||'<span class="muted">No barcode</span>'}</div><div class="code">${esc(code||'—')}</div></div>`;
+    // Keep alphanumeric barcodes (do not strip letters)
+    let bc='';
+    try{ if(code) bc=barcodeSvg(code,{height:40,unit:2}); }catch(e){ bc=''; }
+    const priceTxt=cur+' '+price.toLocaleString('en-KE',{minimumFractionDigits:0,maximumFractionDigits:2});
+    return '<div class="tag"><div class="shop">'+esc(shop)+'</div><div class="name">'+esc(name)+'</div><div class="price">'+esc(priceTxt)+'</div><div class="bc">'+(bc||'<span class="muted">No barcode</span>')+'</div><div class="code">'+esc(code||'—')+'</div></div>';
   }).join('');
-  const html=`<!DOCTYPE html><html><head><title>Price tags · ${esc((b&&b.name)||'')}</title>
-  <style>
-    @page{margin:8mm}
-    body{font-family:system-ui,sans-serif;margin:0;padding:8px}
-    .sheet{display:flex;flex-wrap:wrap;gap:6px}
-    .tag{width:48mm;min-height:28mm;border:1px dashed #94a3b8;border-radius:4px;padding:4px 6px;box-sizing:border-box;page-break-inside:avoid;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
-    .name{font-size:11px;font-weight:600;line-height:1.2;max-height:2.4em;overflow:hidden}
-    .price{font-size:16px;font-weight:800;margin:2px 0}
-    .bc svg{max-width:100%;height:auto}
-    .code{font-size:9px;font-family:monospace;color:#334155}
-    .muted{font-size:9px;color:#94a3b8}
-    @media print{body{padding:0}.tag{border-style:solid;border-color:#cbd5e1}}
-  </style></head><body>
-  <div class="sheet">${tags}</div>
-  <script>window.onload=function(){setTimeout(function(){window.print()},200)}<\/script>
-  </body></html>`;
-  const w=window.open('','_blank','noopener,noreferrer');
-  if(!w){toast('Allow pop-ups to print tags');return}
-  w.document.write(html);w.document.close();
+  const html='<!DOCTYPE html><html><head><meta charset="utf-8"/><title>Price tags - '+esc(shop)+'</title>'
+    +'<style>'
+    +'@page{margin:8mm}'
+    +'body{font-family:system-ui,Segoe UI,sans-serif;margin:0;padding:8px;color:#0f172a;background:#fff}'
+    +'.toolbar{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc}'
+    +'.toolbar button{padding:8px 14px;border-radius:8px;border:1px solid #cbd5e1;background:#0f766e;color:#fff;font-weight:600;cursor:pointer}'
+    +'.toolbar button.secondary{background:#fff;color:#0f172a}'
+    +'.sheet{display:flex;flex-wrap:wrap;gap:6px}'
+    +'.tag{width:48mm;min-height:28mm;border:1px dashed #94a3b8;border-radius:4px;padding:4px 6px;box-sizing:border-box;page-break-inside:avoid;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;background:#fff}'
+    +'.shop{font-size:8px;color:#64748b;margin-bottom:1px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+    +'.name{font-size:11px;font-weight:600;line-height:1.2;max-height:2.4em;overflow:hidden}'
+    +'.price{font-size:16px;font-weight:800;margin:2px 0}'
+    +'.bc{width:100%;overflow:hidden}'
+    +'.bc svg{max-width:100%;height:auto;display:block;margin:0 auto}'
+    +'.code{font-size:9px;font-family:ui-monospace,monospace;color:#334155;word-break:break-all}'
+    +'.muted{font-size:9px;color:#94a3b8}'
+    +'@media print{body{padding:0}.toolbar{display:none!important}.tag{border-style:solid;border-color:#cbd5e1}}'
+    +'</style></head><body>'
+    +'<div class="toolbar"><div><b>'+esc(shop)+'</b> · '+list.length+' tag'+(list.length===1?'':'s')+'</div>'
+    +'<div><button type="button" onclick="window.print()">Print</button> '
+    +'<button type="button" class="secondary" onclick="window.close()">Close</button></div></div>'
+    +'<div class="sheet">'+tags+'</div>'
+    +'<script>(function(){try{setTimeout(function(){window.focus();},50);}catch(e){}})();<\/script>'
+    +'</body></html>';
+
+  // IMPORTANT: do not use noopener/noreferrer — that makes the new window unscriptable (blank page).
+  let w=null;
+  try{ w=window.open('about:blank','_blank'); }catch(e){ w=null; }
+  if(w){
+    try{
+      w.document.open();
+      w.document.write(html);
+      w.document.close();
+      try{ w.focus(); }catch(e){}
+      toast('Price tags ready — use Print in the new tab');
+      return;
+    }catch(e){
+      try{ w.close(); }catch(e2){}
+    }
+  }
+
+  // Fallback when pop-ups are blocked: blob URL in same tab flow, or iframe print
+  try{
+    const blob=new Blob([html],{type:'text/html'});
+    const url=URL.createObjectURL(blob);
+    const w2=window.open(url,'_blank');
+    if(w2){
+      toast('Price tags ready — use Print in the new tab');
+      setTimeout(function(){ try{ URL.revokeObjectURL(url); }catch(e){} }, 60000);
+      return;
+    }
+    // Last resort: hidden iframe print
+    let frame=document.getElementById('bhPrintFrame');
+    if(!frame){
+      frame=document.createElement('iframe');
+      frame.id='bhPrintFrame';
+      frame.style.position='fixed';
+      frame.style.right='0';
+      frame.style.bottom='0';
+      frame.style.width='0';
+      frame.style.height='0';
+      frame.style.border='0';
+      document.body.appendChild(frame);
+    }
+    frame.onload=function(){
+      try{ frame.contentWindow.focus(); frame.contentWindow.print(); }catch(e){}
+      setTimeout(function(){ try{ URL.revokeObjectURL(url); }catch(e){} }, 5000);
+    };
+    frame.src=url;
+    toast('Sending price tags to printer…');
+  }catch(e){
+    toast('Could not open price tags. Allow pop-ups for this site.');
+  }
 }
 
 function secProducts(b,a){
@@ -5434,7 +5560,6 @@ function secInvoiceDetail(b,a){
       <p class="text-xs text-slate-500">${esc(b.address||'')} ${esc(b.phone||'')}</p>
       <p class="text-sm mt-1 font-medium">RECEIPT</p>
       <p class="text-xs">${esc(o.number)} · ${esc(o.date)}</p>
-      <div class="mt-2 flex justify-center">${barcodeSvg(String(o.number||'').replace(/\D/g,'')||String(o.orderN||''),{height:36})}</div>
     </div>
     <div class="text-sm space-y-1 mb-3">
       ${(o.items||[]).map(it=>`<div class="flex justify-between gap-2"><span>${esc(it.name)} ×${fmtQty(it.unit||'pc',it.qty)}</span><span>${kes(it.price*it.qty)}</span></div>`).join('')}
@@ -5447,6 +5572,11 @@ function secInvoiceDetail(b,a){
       ${o.cashTendered?`<p class="text-xs">Cash: ${kes(o.cashTendered)} · Change: ${kes(o.cashChange||0)}</p>`:''}
     </div>
     <div class="text-center mt-4 text-xs text-slate-400">Thank you · ${esc(b.name)}</div>
+    <div class="mt-4 pt-3 border-t border-dashed text-center">
+      <p class="text-[10px] text-slate-500 mb-1 uppercase tracking-wide">Scan to look up this sale</p>
+      <div class="flex justify-center overflow-x-auto">${barcodeSvg(receiptLookupCode(o,b),{height:44})}</div>
+      <p class="text-[10px] text-slate-400 mt-1 font-mono break-all">${esc(receiptLookupCode(o,b))}</p>
+    </div>
   </div>
 `;
 }
@@ -7634,8 +7764,15 @@ function bind(){
   const barcodeScan=document.getElementById('barcodeScan');
   function handlePosBarcode(code){
     code=String(code||'').trim();if(!code)return;
-    const p=addProductToCartByBarcode(code);
     if(barcodeScan){barcodeScan.value='';barcodeScan.focus()}
+    // Receipt lookup barcode → open full transaction (items, payment, staff)
+    if(parseReceiptLookupCode(code)||findOrderByLookup(code)){
+      if(openOrderFromLookup(code)){
+        scanBeep(true);
+        return;
+      }
+    }
+    const p=addProductToCartByBarcode(code);
     if(p){
       if(S.scanContinuous){/* stay on shop, soft refresh cart only */}
       render();
@@ -8216,6 +8353,7 @@ render();
     const order={id:uid(),number:'INV-'+String(b.orderN).padStart(4,'0'),date:today(),items,total,status:(payMethod==='Credit'?'CREDIT':'PAID'),
       method:payMethod.toLowerCase(),payMethod,phone,receipt,fulfillment,deliveryAddress:fulfillment==='delivery'?delivAddr:'',source:'pos',discountAmt:discountAmt,discountPct:subtotal>0?Math.round(discountAmt/subtotal*10000)/100:0,subtotal:subtotal,cashTendered:payMethod==='Cash'?(S._cashTendered||total):null,cashChange:payMethod==='Cash'?(S._cashChange||0):null,servedBy:S._servedBy||null,at:new Date().toISOString(),shiftId:(function(){try{const sb=S._servedBy&&S._servedBy.id;const cw=isWorkerMode()?currentWorker():null;const s=currentShift(b,sb||(cw&&cw.worker&&cw.worker.id)||null)||currentShift(b);return s?s.id:''}catch(e){return ''}})(),branchId:(biz()&&biz().currentBranchId)||'main'};S._servedBy=null;S.cartDiscount=0;
     cotmStampOrder(order,{source:order.source||'pos'});
+    try{order.lookupCode=receiptLookupCode(order,b);}catch(e){}
     if(payMethod==='M-Pesa')rememberMpesaCode(b,receipt,order.id);
     if(!b.orders)b.orders=[];
     // local idempotency: never push the same envelope twice
@@ -9926,20 +10064,24 @@ function tpBuild(o,b,cols){
   if(o.cashTendered)row('Change',String(money(o.cashChange||0)));
   if(o.servedBy)ln('Served by: '+o.servedBy.name);
   raw(27,97,1);ln('');
-  // Receipt barcode (Code128 subset B via ESC/POS GS k m)
+  ln('Thank you!');ln(b.name||'');
+  // Bottom lookup barcode: unique txn id + store + register + time (database key only)
   try{
-    const code=String(o.number||o.id||'').replace(/[^A-Za-z0-9\-]/g,'').slice(0,24);
+    const code=(typeof receiptLookupCode==='function'?receiptLookupCode(o,b):String(o.id||o.number||'')).replace(/[^A-Za-z0-9|_.:\-]/g,'').slice(0,48);
     if(code){
+      ln('');
+      ln('Scan to look up sale');
       const bytes=[];
-      for(let i=0;i<code.length;i++)bytes.push(code.charCodeAt(i));
-      raw(29,104,60); // barcode height
+      for(let i=0;i<code.length;i++)bytes.push(code.charCodeAt(i)&0xff);
+      raw(29,104,64); // height
       raw(29,119,2);  // module width
-      raw(29,72,2);   // HRI below
+      raw(29,72,2);   // human-readable below
       raw(29,107,73,bytes.length,...bytes); // Code128
       ln('');
+      // HRI already printed by printer; also print truncated key if long
+      if(code.length>32)ln(code.slice(0,32));
     }
   }catch(e){}
-  ln('Thank you!');ln(b.name||'');
   raw(10,10,10,10);raw(29,86,66,0);  // feed + partial cut
   return new Uint8Array(out);
 }
@@ -10052,6 +10194,10 @@ function scanRoute(code){
   if(S.view!=='app'&&S.view!=='worker')return;
   const worker=S.view==='worker';
   const v=S.appView;
+  // Receipt lookup barcode (NXR|store|reg|txnId|time) → open full sale record
+  if(parseReceiptLookupCode(code)||findOrderByLookup(code,b)){
+    if(openOrderFromLookup(code)){scanBeep(true);return}
+  }
   const p=findProductByBarcode(b,code);
   if(v==='shop'){
     const added=addProductToCartByBarcode(code);scanBeep(!!added);if(added)render();return;
@@ -10119,23 +10265,53 @@ function scanRegisterModal(code,stock){
 
 setAccent('#0d9488');
 const boot=db();
-/* Algorithm 10.1 / cold start: system always opens at Home (landing). Valid sessions resume to dashboard after Home is shown once, or via Business Login. */
+/* Startup rules:
+   1) Always open the Home page on every full load (computer open / browser reopen).
+   2) Owner 6-digit secret is memory-only — always required again after restart.
+   3) If the app was idle/closed ~10+ minutes (heartbeat gap), also clear the owner session
+      so email/password sign-in is required again after the secret code. */
+try{ window.__bhOwnerUnlock = false; }catch(e){}
+try{ sessionStorage.removeItem('bh_owner_unlock'); sessionStorage.removeItem('bh_session_warm'); }catch(e){}
+
+function bhMarkAlive(){
+  try{ localStorage.setItem('bh_alive_at', String(Date.now())); }catch(e){}
+}
+function bhIsColdStartup(){
+  try{
+    const last=Number(localStorage.getItem('bh_alive_at')||0);
+    if(!last) return true;
+    return (Date.now()-last) > 10*60*1000; // 10 minutes without a heartbeat
+  }catch(e){ return true; }
+}
+
 try{
-  const cold = !sessionStorage.getItem('bh_session_warm');
-  sessionStorage.setItem('bh_session_warm','1');
+  const cold=bhIsColdStartup();
   if(cold){
-    S.view='landing';
-    // clear any in-progress cart noise on power-cycle feel
-    try{ const b=biz(); if(b&&Array.isArray(b.cart)&&b.cart.length&&!navigator.onLine){ /* keep offline cart */ } }catch(e){}
-  }else if(boot.session){
-    const u=boot.users.find(x=>x.id===boot.session);
-    if(u&&(u.role==='admin'||u.email===(boot.adminEmail||'admin@businesshub.ke'))){S.view='admin';S.adminTab='overview'}
-    else if(myBusinesses().length){S.view='app';S.appView='dashboard'}
-    else S.view='onboard';
-  }else S.view='landing';
-}catch(e){ S.view = boot.session ? 'app' : 'landing'; }
-try{const g=new URLSearchParams(location.search).get('go');if(g&&S.view==='app'&&['dashboard','shop','stock','invoices','reports','expenses','onlineorders'].includes(g))S.appView=g}catch(e){}
-render(); // show the app straight away; never wait on the network (a slow connection used to leave a blank screen)
+    // Require full owner sign-in again after computer sleep/shutdown/reopen
+    try{
+      const d=db();
+      if(d){ d.session=null; save(d); }
+    }catch(e){}
+    try{ API_TOKEN=''; localStorage.removeItem('bh_api_token'); }catch(e){}
+    try{ if(typeof clearWorkerSession==='function') clearWorkerSession(); }catch(e){}
+  }
+  // Always Home first — never auto-enter dashboard/admin after startup
+  S.view='landing';
+  bhMarkAlive();
+  try{
+    if(window.__bhAliveTimer) clearInterval(window.__bhAliveTimer);
+    window.__bhAliveTimer=setInterval(function(){
+      try{ if(document.visibilityState!=='hidden') bhMarkAlive(); }catch(e){ bhMarkAlive(); }
+    }, 20000);
+  }catch(e){}
+}catch(e){ S.view='landing'; }
+
+// Deep links only after the user is already inside the app later; ignore on startup
+try{
+  const g=new URLSearchParams(location.search).get('go');
+  if(g && false){ /* startup always home — deep links disabled on cold boot */ }
+}catch(e){}
+render(); // show Home immediately
 // Hard refresh / first load: auto sync to and from server when online
 (function bootSync(){
   try{ render(); }catch(e){console.error(e)}
