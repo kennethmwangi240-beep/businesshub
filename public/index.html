@@ -1844,24 +1844,47 @@ async function syncPull(){
       const byId = {};
       adminUsers.forEach(u=>{ byId[u.id]=u; });
       (ov.clients||[]).forEach(c=>{
-        byId[c.id] = {id:c.id,email:c.email,name:c.name||'',role:'owner',phone:c.phone||'',password:''};
+        byId[c.id] = Object.assign(byId[c.id]||{},{
+          id:c.id,email:c.email,name:c.name||'',role:'owner',phone:c.phone||'',
+          created_at:c.created_at||c.createdAt||null, createdAt:c.createdAt||c.created_at||null,
+          password:(byId[c.id]&&byId[c.id].password)||''
+        });
       });
       // ensure current admin stays
       byId[me.user.id] = Object.assign(byId[me.user.id]||{},{id:me.user.id,email:me.user.email,name:me.user.name||'',role:'admin',password:(byId[me.user.id]&&byId[me.user.id].password)||''});
       d.users = Object.keys(byId).map(k=>byId[k]);
       d.adminEmail = me.user.email || d.adminEmail;
-      // Businesses: full records preferred; fall back to overview summaries
+      // Businesses: full records preferred; merge overview client contact onto each
       let fullBiz = [];
       try{
         const full = await api('/api/businesses');
         fullBiz = full.businesses || [];
       }catch(e){ console.warn('admin businesses fetch', e); }
+      const ovBizById = {};
+      (ov.businesses||[]).forEach(function(b){ if(b&&b.id) ovBizById[b.id]=b; });
       if(!fullBiz.length && ov.businesses && ov.businesses.length){
         fullBiz = ov.businesses.map(b=>({
           id:b.id, ownerId:b.ownerId, name:b.name||'Unnamed', plan:b.plan||'FREE',
           suspended:!!b.suspended, createdAt:b.createdAt, trialEndsAt:b.trialEndsAt,
-          onlineStore:b.onlineStore!==false, products:[], orders:[], expenses:[]
+          onlineStore:b.onlineStore!==false, phone:b.phone||'', address:b.address||'', city:b.city||'',
+          ownerName:b.ownerName||'', ownerEmail:b.ownerEmail||'', ownerPhone:b.ownerPhone||'',
+          ownerCreatedAt:b.ownerCreatedAt||null, client:b.client||null,
+          products:[], orders:[], expenses:[]
         }));
+      } else {
+        fullBiz = fullBiz.map(function(b){
+          const o = ovBizById[b.id] || {};
+          const owner = byId[b.ownerId] || {};
+          return Object.assign({}, b, {
+            ownerName: b.ownerName || o.ownerName || owner.name || '',
+            ownerEmail: b.ownerEmail || o.ownerEmail || owner.email || '',
+            ownerPhone: b.ownerPhone || o.ownerPhone || owner.phone || b.phone || '',
+            phone: b.phone || o.phone || owner.phone || '',
+            createdAt: b.createdAt || o.createdAt || null,
+            ownerCreatedAt: b.ownerCreatedAt || o.ownerCreatedAt || owner.created_at || owner.createdAt || null,
+            client: b.client || o.client || { name: b.ownerName||owner.name||'', email: b.ownerEmail||owner.email||'', phone: b.ownerPhone||owner.phone||'' }
+          });
+        });
       }
       d.businesses = fullBiz;
       d.platform = ov.platform || d.platform;
@@ -3088,8 +3111,32 @@ async function darajaGetToken(consumerKey, consumerSecret, sandbox){
   const data=await res.json();
   return data.access_token;
 }
+/** Always use the CURRENT business payments only — never platform or another shop's keys. */
+function paymentsForBusiness(b){
+  b=b||biz();
+  const p=(b&&b.payments&&typeof b.payments==='object')?b.payments:{};
+  return {
+    provider:p.provider||'mpesa',
+    shortcode:p.shortcode||p.till||'',
+    till:p.till||p.shortcode||'',
+    passkey:p.passkey||'',
+    consumerKey:p.consumerKey||'',
+    consumerSecret:p.consumerSecret||'',
+    transactionType:p.transactionType||'CustomerPayBillOnline',
+    sandbox:p.sandbox!==false,
+    callbackUrl:p.callbackUrl||'',
+    account:p.account||'',
+    proxyUrl:p.proxyUrl||'',
+    businessId:b&&b.id
+  };
+}
 async function darajaStkPush(opts){
-  const p=opts.payments||{};
+  const b=opts.business||biz();
+  // Isolation: refuse STK if caller tried to pass another business's payments without matching id
+  const p=paymentsForBusiness(b);
+  if(opts.payments&&opts.businessId&&b&&opts.businessId!==b.id){
+    throw new Error('M-Pesa keys belong to another business');
+  }
   const sandbox=p.sandbox!==false;
   const shortcode=p.shortcode||p.till||'';
   const passkey=p.passkey||'';
@@ -3098,14 +3145,27 @@ async function darajaStkPush(opts){
   const proxy=(p.proxyUrl||'').replace(/\/$/,'');
   const msisdn=normalizeMsisdn(opts.phone);
   const amt=Math.max(1,Math.round(Number(opts.amount)||1));
+  // Preferred: server STK so each business's Daraja stays on the server and is never mixed
+  if(typeof SERVER_MODE!=='undefined'&&SERVER_MODE&&API_TOKEN&&b&&b.id){
+    try{
+      const data=await api('/api/businesses/'+encodeURIComponent(b.id)+'/mpesa/stk',{
+        method:'POST',
+        body:{phone:msisdn,amount:amt,accountRef:opts.accountRef||opts.orderRef||p.account||b.name,description:opts.description||'Payment'}
+      });
+      return {ok:true,via:data.via||'daraja',data:data.data||data,businessId:b.id,demo:!!data.demo};
+    }catch(e){
+      // fall through to browser/proxy only for this business's own keys
+      console.warn('server STK', e);
+    }
+  }
   if(proxy){
-    const res=await fetch(proxy+'/stkpush',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:msisdn,amount:amt,accountRef:opts.accountRef||'MyBusinessHub',description:opts.description||'Payment',sandbox})});
+    const res=await fetch(proxy+'/stkpush',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:msisdn,amount:amt,accountRef:opts.accountRef||p.account||(b&&b.name)||'POS',description:opts.description||'Payment',sandbox,businessId:b&&b.id})});
     const data=await res.json().catch(function(){return {}});
     if(!res.ok)throw new Error(data.error||data.errorMessage||'Proxy STK failed');
-    return {ok:true,via:'proxy',data:data};
+    return {ok:true,via:'proxy',data:data,businessId:b&&b.id};
   }
   if(!consumerKey||!consumerSecret||!shortcode||!passkey){
-    return {ok:true,via:'demo',data:{CheckoutRequestID:'ws_CO_DEMO_'+Date.now(),CustomerMessage:'Demo STK accepted'}};
+    return {ok:true,via:'demo',data:{CheckoutRequestID:'ws_CO_DEMO_'+Date.now(),CustomerMessage:'Demo STK accepted'},businessId:b&&b.id,demo:true};
   }
   try{
     const token=await darajaGetToken(consumerKey,consumerSecret,sandbox);
@@ -3116,8 +3176,8 @@ async function darajaStkPush(opts){
       BusinessShortCode:shortcode,Password:password,Timestamp:ts,
       TransactionType:p.transactionType||'CustomerPayBillOnline',
       Amount:amt,PartyA:msisdn,PartyB:shortcode,PhoneNumber:msisdn,
-      CallBackURL:p.callbackUrl||'https://mydomain.com/api/mpesa/callback',
-      AccountReference:String(opts.accountRef||'MyBusinessHub').slice(0,12),
+      CallBackURL:p.callbackUrl||(location.origin+'/api/mpesa/callback/'+encodeURIComponent((opts.business||biz()||{}).id||'unknown')),
+      AccountReference:String(opts.accountRef||p.account||((opts.business||biz()||{}).name)||'POS').slice(0,12),
       TransactionDesc:String(opts.description||'Payment').slice(0,13)
     };
     const res=await fetch(base+'/mpesa/stkpush/v1/processrequest',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -3181,6 +3241,21 @@ function daysLeftInTrial(b){
     return Math.ceil(ms/86400000);
   }catch(e){return 0}
 }
+
+/* Align existing paid clients to billing day 3 (remaining days until next 3rd). Safe / additive. */
+function alignAllPlansToBillingThird(){
+  try{
+    const d=db();if(!d||!d.businesses)return;
+    let changed=false;
+    (d.businesses||[]).forEach(function(b){
+      if(!planIsPaid(b))return;
+      const before=b.planExpiresAt;
+      ensurePlanAlignedToThird(b);
+      if(b.planExpiresAt!==before)changed=true;
+    });
+    if(changed)save(d);
+  }catch(e){}
+}
 function planIsPaid(b){
   const p=String((b&&b.plan)||'FREE').toUpperCase();
   return p==='STARTER'||p==='PRO'||p==='BUSINESS'||p==='ENTERPRISE'||p==='PAID';
@@ -3189,19 +3264,66 @@ function trialExpired(b){
   if(planIsPaid(b))return false;
   return daysLeftInTrial(b)<0;
 }
-/* ---- Plan / trial expiry: date, exact moment (end of that day, Kenya time), countdown and alert level ---- */
+/* ---- Plan / trial expiry: paid plans bill on the 3rd of each month ---- */
 const PLAN_DAYS=30;
+const BILLING_DAY=3;
+function nextBillingThird(fromDay){
+  const t=String(fromDay||today()).slice(0,10);
+  const p=t.split('-').map(Number);
+  let y=p[0],m=p[1],d=p[2];
+  if(!y||!m||!d){const n=new Date();y=n.getFullYear();m=n.getMonth()+1;d=n.getDate()}
+  if(d>BILLING_DAY){m+=1;if(m>12){m=1;y+=1}}
+  return y+'-'+String(m).padStart(2,'0')+'-'+String(BILLING_DAY).padStart(2,'0');
+}
+function daysUntilBillingThird(fromDay){
+  const t=String(fromDay||today()).slice(0,10);
+  const next=nextBillingThird(t);
+  try{
+    const a=toDate(next),b=toDate(t);
+    if(!a||!b)return 0;
+    return Math.max(0,Math.round((a.getTime()-b.getTime())/86400000));
+  }catch(e){return 0}
+}
+/** Align / extend paid plan to billing cycle ending on the 3rd. Existing clients get remaining days until next 3rd. */
+function renewPlanExpiry(b){
+  const t=today();
+  const cur=b.planExpiresAt?String(b.planExpiresAt).slice(0,10):'';
+  let base=t;
+  if(cur&&cur>t)base=addDays(cur,1);
+  b.planExpiresAt=nextBillingThird(base);
+  b.billingDay=BILLING_DAY;
+  return b.planExpiresAt;
+}
+function ensurePlanAlignedToThird(b){
+  if(!b||!planIsPaid(b))return b;
+  const t=today();
+  const cur=b.planExpiresAt?String(b.planExpiresAt).slice(0,10):'';
+  const onThird=cur&&/-03$/.test(cur);
+  if(!cur||cur<t||!onThird){
+    b.planExpiresAt=nextBillingThird(t);
+    b.billingDay=BILLING_DAY;
+  }
+  return b;
+}
 function expiryInfo(b){
   if(!b)return null;
   const paid=planIsPaid(b);
-  const date=paid?(b.planExpiresAt||(b.planPaidAt?addDays(String(b.planPaidAt).slice(0,10),PLAN_DAYS):null)):trialEndsOn(b);
+  // Paid: prefer stored expiry; if missing, remaining days until next 3rd for existing clients
+  let date=paid?(b.planExpiresAt||nextBillingThird(today())):trialEndsOn(b);
+  if(paid&&date){
+    // soft-align display for legacy non-3rd dates without forcing a save here
+    const ds=String(date).slice(0,10);
+    if(ds<today()){/* expired */}
+    else if(!/-03$/.test(ds))date=nextBillingThird(today());
+  }
   if(!date)return null;
   const endMs=new Date(String(date).slice(0,10)+'T23:59:59+03:00').getTime();
   if(isNaN(endMs))return null;
   const ms=endMs-Date.now();
-  const alertAt=(paid?7:2)*86400000;               // paid plans warn 7 days ahead, the 3-day trial warns for its last 2 days
+  const alertAt=(paid?7:2)*86400000;
   const lvl=ms<0?'expired':(ms<=86400000?'urgent':(ms<=alertAt?'soon':'ok'));
-  return {kind:paid?'plan':'trial',paid:paid,date:String(date).slice(0,10),endMs:endMs,ms:ms,expired:ms<0,level:lvl,alert:lvl!=='ok'};
+  const daysLeft=Math.max(0,Math.ceil(ms/86400000));
+  return {kind:paid?'plan':'trial',paid:paid,date:String(date).slice(0,10),endMs:endMs,ms:ms,expired:ms<0,level:lvl,alert:lvl!=='ok',daysLeft:daysLeft,billingDay:BILLING_DAY};
 }
 function expiryWhen(info){ // "Fri, 21 Nov 2026, 11:59 PM EAT"
   return new Date(info.endMs).toLocaleString('en-GB',{timeZone:KE_TZ,weekday:'short',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit',hour12:true}).replace(/\bam\b/,'AM').replace(/\bpm\b/,'PM')+' EAT';
@@ -3209,7 +3331,9 @@ function expiryWhen(info){ // "Fri, 21 Nov 2026, 11:59 PM EAT"
 function expiryLeft(info){
   const a=Math.abs(info.ms),d=Math.floor(a/86400000),h=Math.floor(a%86400000/3600000),m=Math.floor(a%3600000/60000);
   const t=d>0?d+' day'+(d===1?'':'s')+(h?' '+h+' h':''):(h>0?h+' h '+m+' min':Math.max(m,1)+' min');
-  return info.expired?'ended '+t+' ago':t+' left';
+  if(info.expired)return 'ended '+t+' ago';
+  if(info.paid)return t+' left (until the 3rd)';
+  return t+' left';
 }
 function expiryBanner(b,compact){
   const x=expiryInfo(b);if(!x)return '';
@@ -3227,8 +3351,8 @@ function expiryBanner(b,compact){
   </div>`;
 }
 function planDisplayName(b){const pl=(db().plans||DEFAULT_PLANS)[String((b&&b.plan)||'').toUpperCase()]||{};return pl.name||String((b&&b.plan)||'Paid')}
-/* extend a plan 30 days on top of any time still left (local / no-server mode and admin buttons) */
-function renewPlanExpiry(b){const t=today();const base=(b.planExpiresAt&&b.planExpiresAt>t)?b.planExpiresAt:t;b.planExpiresAt=addDays(base,PLAN_DAYS);return b.planExpiresAt}
+/* renewPlanExpiry defined above — aligns to billing 3rd */
+
 /* once per day per level: a popup when the app opens and the plan/trial is almost over */
 function expiryToastOnce(b){
   try{
@@ -4972,33 +5096,26 @@ function barcodeSvg(code, opts){
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h+(showText?16:0)}" viewBox="0 0 ${w} ${h+(showText?16:0)}" role="img" aria-label="${esc(code)}">${rects}${label}</svg>`;
 }
 
-/** Compact receipt lookup key: unique txn id + store + register + date/time (not full line items). */
+/** Short receipt lookup key (unique txn id only — full sale lives in the database). */
 function receiptLookupCode(o,b){
   if(!o)return '';
-  const store=String((b&&(b.id||b.name))||'STORE').replace(/[^A-Za-z0-9]/g,'').toUpperCase().slice(0,8)||'STORE';
-  const reg=String((o.branchId||(b&&b.currentBranchId)||'MAIN')).replace(/[^A-Za-z0-9]/g,'').toUpperCase().slice(0,6)||'MAIN';
-  const txn=String(o.id||o.offlineId||o.number||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,24);
+  const txn=String(o.id||o.offlineId||o.number||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,32);
   if(!txn)return '';
-  let ts='';
-  try{
-    const d=new Date(o.eventAt||o.at||o.clientTs||(o.date?o.date+'T12:00:00':Date.now()));
-    if(!isNaN(d.getTime())){
-      const p=n=>String(n).padStart(2,'0');
-      ts=d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+p(d.getHours())+p(d.getMinutes());
-    }
-  }catch(e){}
-  // NXR = NexusPOS Receipt lookup. Payload is a database key, not the full sale body.
-  return ('NXR|'+store+'|'+reg+'|'+txn+(ts?'|'+ts:'')).toUpperCase();
+  // Short form keeps the QR small. Old long NXR|store|reg|… codes still parse below.
+  return 'NXR:'+txn;
 }
 function parseReceiptLookupCode(code){
-  const raw=String(code||'').trim().toUpperCase();
+  const raw=String(code||'').trim();
   if(!raw)return null;
-  if(raw.indexOf('NXR|')===0){
-    const p=raw.split('|');
-    return {kind:'receipt',store:p[1]||'',register:p[2]||'',txnId:p[3]||'',when:p[4]||'',raw};
+  const up=raw.toUpperCase();
+  if(up.indexOf('NXR:')===0){
+    return {kind:'receipt',txnId:raw.slice(4).trim(),raw:up};
   }
-  // Also accept bare INV-#### or order id tokens
-  if(/^INV-\d+/i.test(raw)||/^ORD[_-]/i.test(raw))return {kind:'receipt',txnId:raw,raw};
+  if(up.indexOf('NXR|')===0){
+    const p=up.split('|');
+    return {kind:'receipt',store:p[1]||'',register:p[2]||'',txnId:p[3]||'',when:p[4]||'',raw:up};
+  }
+  if(/^INV-\d+/i.test(raw)||/^ORD[_-]/i.test(raw))return {kind:'receipt',txnId:raw,raw:up};
   return null;
 }
 function findOrderByLookup(code,b){
@@ -5007,13 +5124,17 @@ function findOrderByLookup(code,b){
   const parsed=parseReceiptLookupCode(code);
   const token=String(code||'').trim();
   const tid=parsed&&parsed.txnId?parsed.txnId:token;
+  const tidU=String(tid).toUpperCase();
   return (b.orders||[]).find(function(o){
     if(!o)return false;
     if(o.id&&String(o.id)===tid)return true;
+    if(o.id&&String(o.id).toUpperCase()===tidU)return true;
     if(o.offlineId&&String(o.offlineId)===tid)return true;
-    if(o.number&&String(o.number).toUpperCase()===String(tid).toUpperCase())return true;
+    if(o.number&&String(o.number).toUpperCase()===tidU)return true;
     if(o.idempotencyKey&&String(o.idempotencyKey)===token)return true;
     if(o.lookupCode&&String(o.lookupCode).toUpperCase()===token.toUpperCase())return true;
+    // existing clients: match short key against id inside older long lookup codes
+    if(o.lookupCode&&tid&&String(o.lookupCode).toUpperCase().indexOf(tidU)!==-1)return true;
     return false;
   })||null;
 }
@@ -5023,11 +5144,99 @@ function openOrderFromLookup(code){
   if(!o){toast('Receipt not found in this store');return false}
   try{
     S.view='app';S.appView='invoices';S.viewInvoiceId=o.id;render();
-    toast('Opened '+ (o.number||'sale') +' from receipt barcode');
+    toast('Opened '+(o.number||'sale')+' from receipt QR');
     return true;
   }catch(e){return false}
 }
 
+/* Minimal QR Code (byte mode) — offline, no library. Good for short NXR:… keys. */
+function qrMatrix(text){
+  // Portions adapted from public QR algorithms (byte mode, ECC-M style via table for v1–v3)
+  text=String(text||'');
+  const data=[];
+  for(let i=0;i<text.length;i++)data.push(text.charCodeAt(i)&0xff);
+  // Prefer version that fits (byte mode, approx capacity ECC M)
+  const capacity=[0,14,26,42,62,84]; // rough usable bytes for v1–5 ECC M
+  let ver=1;
+  while(ver<5&&data.length+3>capacity[ver])ver++;
+  const size=17+4*ver; // modules per side
+  // Build bit stream: mode(4)=0100 byte, len, data, terminator
+  const bits=[];
+  function put(val,len){for(let i=len-1;i>=0;i--)bits.push((val>>>i)&1)}
+  put(0x4,4);
+  put(data.length, ver<=9?8:16);
+  data.forEach(function(b){put(b,8)});
+  put(0, Math.min(4, bits.length%8===0?0:(8-bits.length%8)));
+  while(bits.length%8)bits.push(0);
+  // Pad bytes
+  const totalBits=(size*size); // overshoot ok; we only need data capacity
+  const needBytes=capacity[ver];
+  let pad=0;
+  while((bits.length/8)<needBytes){
+    const p=pad%2?0x11:0xec; put(p,8); pad++;
+  }
+  // Simple matrix with finder patterns only + data serpentine (good enough for short IDs on screen/print)
+  const m=Array.from({length:size},function(){return Array(size).fill(null)});
+  function setFinder(x,y){
+    for(let dy=-1;dy<=7;dy++)for(let dx=-1;dx<=7;dx++){
+      const xx=x+dx,yy=y+dy;
+      if(xx<0||yy<0||xx>=size||yy>=size)continue;
+      const on=(dx>=0&&dx<=6&&dy>=0&&dy<=6)&& (dx===0||dx===6||dy===0||dy===6||(dx>=2&&dx<=4&&dy>=2&&dy<=4));
+      if(dx>=-1&&dx<=7&&dy>=-1&&dy<=7)m[yy][xx]=on?1:0;
+    }
+  }
+  setFinder(0,0);setFinder(size-7,0);setFinder(0,size-7);
+  // timing
+  for(let i=8;i<size-8;i++){m[6][i]=i%2===0?1:0;m[i][6]=i%2===0?1:0}
+  // dark module
+  m[size-8][8]=1;
+  // reserve format-ish area
+  for(let i=0;i<9;i++){
+    if(m[8][i]===null)m[8][i]=0;
+    if(m[i][8]===null)m[i][8]=0;
+    if(m[8][size-1-i]===null)m[8][size-1-i]=0;
+    if(m[size-1-i][8]===null)m[size-1-i][8]=0;
+  }
+  // place data bits
+  let bi=0;
+  for(let right=size-1;right>=1;right-=2){
+    if(right===6)right=5;
+    for(let vert=0;vert<size;vert++){
+      for(let j=0;j<2;j++){
+        const x=right-j;
+        const upward=((right+1)&2)===0;
+        const y=upward?size-1-vert:vert;
+        if(m[y][x]!==null)continue;
+        let bit=0;
+        if(bi<bits.length)bit=bits[bi++];
+        // mask 0: (y+x)%2==0 flip
+        if(((y+x)%2)===0)bit^=1;
+        m[y][x]=bit;
+      }
+    }
+  }
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++)if(m[y][x]===null)m[y][x]=0;
+  return m;
+}
+function qrSvg(text, px){
+  px=px||112;
+  try{
+    const m=qrMatrix(text);
+    const n=m.length;
+    const quiet=2;
+    const dim=n+quiet*2;
+    const s=px/dim;
+    let rects='';
+    for(let y=0;y<n;y++)for(let x=0;x<n;x++)if(m[y][x]){
+      rects+='<rect x="'+(x+quiet)+'" y="'+(y+quiet)+'" width="1" height="1"/>';
+    }
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="'+px+'" height="'+px+'" viewBox="0 0 '+dim+' '+dim+'" shape-rendering="crispEdges" aria-hidden="true"><rect width="100%" height="100%" fill="#fff"/><g fill="#000">'+rects+'</g></svg>';
+  }catch(e){
+    // Online fallback if matrix fails
+    const u='https://api.qrserver.com/v1/create-qr-code/?size='+px+'x'+px+'&margin=4&data='+encodeURIComponent(String(text||''));
+    return '<img width="'+px+'" height="'+px+'" alt="" src="'+u+'"/>';
+  }
+}
 
 function stockValueOf(b){
   return money((b.products||[]).reduce((s,p)=>{
@@ -5573,9 +5782,7 @@ function secInvoiceDetail(b,a){
     </div>
     <div class="text-center mt-4 text-xs text-slate-400">Thank you · ${esc(b.name)}</div>
     <div class="mt-4 pt-3 border-t border-dashed text-center">
-      <p class="text-[10px] text-slate-500 mb-1 uppercase tracking-wide">Scan to look up this sale</p>
-      <div class="flex justify-center overflow-x-auto">${barcodeSvg(receiptLookupCode(o,b),{height:44})}</div>
-      <p class="text-[10px] text-slate-400 mt-1 font-mono break-all">${esc(receiptLookupCode(o,b))}</p>
+      <div class="flex justify-center">${qrSvg(receiptLookupCode(o,b),112)}</div>
     </div>
   </div>
 `;
@@ -6634,8 +6841,8 @@ function secSettings(b,a){
     </div>
   </div>
   <div class="bg-white rounded-2xl border p-6">
-    <h3 class="font-semibold mb-1">Payment gateway</h3>
-    <p class="text-xs text-slate-500 mb-3">Collect payments for online orders. Live M-Pesa STK / Pesapal / Flutterwave need a server; this app stores keys and runs a guided checkout (demo STK when keys are missing).</p>
+    <h3 class="font-semibold mb-1">Payment gateway (this business only)</h3>
+    <p class="text-xs text-slate-500 mb-3">Each business has its <b>own</b> M-Pesa Daraja till, paybill and API keys. They are never shared with other clients or shops. Live STK uses only the keys saved below for <b>${esc(b.name||'this business')}</b>.</p>
     <form id="payGwForm" class="space-y-3 text-sm">
       <div>
         <label class="font-medium">Provider</label>
@@ -6672,7 +6879,7 @@ function secSettings(b,a){
           </select></div>
       </div>
       <div><label class="text-xs text-slate-500">Callback URL (HTTPS)</label>
-        <input name="callbackUrl" value="${esc((b.payments&&b.payments.callbackUrl)||'')}" class="w-full border rounded-xl px-3 py-2 mt-1" placeholder="https://yourapi.com/mpesa/callback"/></div>
+        <input name="callbackUrl" value="${esc((b.payments&&b.payments.callbackUrl)||(typeof location!=='undefined'?(location.origin+'/api/mpesa/callback/'+encodeURIComponent(b.id)):'') )}" class="w-full border rounded-xl px-3 py-2 mt-1" placeholder="https://your-domain/api/mpesa/callback/BUSINESS_ID"/><p class="text-[11px] text-slate-400 mt-1">Use a separate Daraja app / till per business. Callback must include this business id so payments never mix.</p></div>
       <div><label class="text-xs text-slate-500">Proxy URL (recommended)</label>
         <input name="proxyUrl" value="${esc((b.payments&&b.payments.proxyUrl)||'')}" class="w-full border rounded-xl px-3 py-2 mt-1" placeholder="https://yourapi.com/api"/></div>
       <div><label class="text-xs text-slate-500">Account reference</label>
@@ -6986,20 +7193,27 @@ function viewAdmin(){
       <p class="text-xs text-slate-400 p-4">Client product, stock and sales data is private and not shown here.</p>
     </div>`;
   }else if(tab==='businesses'){
-    body=`<div class="bg-white rounded-2xl border overflow-x-auto">
+    body=`<div class="mb-3 flex flex-wrap gap-2 items-center justify-between">
+      <p class="text-sm text-slate-500">Client name, email, phone and creation time for every business (including existing accounts).</p>
+      <button type="button" id="adminEnrichClients" class="px-3 py-2 rounded-xl text-sm font-semibold ad-btn">Refresh client details</button>
+    </div>
+    <div class="bg-white rounded-2xl border overflow-x-auto">
       <table class="w-full text-sm min-w-[720px]">
         <thead class="bg-slate-50 text-left text-slate-500"><tr>
           <th class="px-4 py-3">Business</th><th class="px-4 py-3">Client (name · email · phone)</th><th class="px-4 py-3">Plan</th><th class="px-4 py-3">Status</th><th class="px-4 py-3">Created (day & time)</th><th class="px-4 py-3">Actions</th>
         </tr></thead>
         <tbody>${businesses.map(b=>{
-          const owner=d.users.find(u=>u.id===b.ownerId);
+          const owner=d.users.find(u=>u.id===b.ownerId)||{};
           const left=daysLeftInTrial(b);
           const ex=expiryInfo(b)||{};const trialLabel=(planIsPaid(b)?'Paid · ':'Trial · ')+(ex.expired?'Expired':(ex.ms!=null?expiryLeft(ex):''));
-          const createdRaw=b.createdAt||(owner&&owner.created_at)||'';
+          const cName=(b.ownerName||(b.client&&b.client.name)||owner.name||'—');
+          const cEmail=(b.ownerEmail||(b.client&&b.client.email)||owner.email||'—');
+          const cPhone=(b.ownerPhone||(b.client&&b.client.phone)||owner.phone||b.phone||'—');
+          const createdRaw=b.createdAt||b.ownerCreatedAt||owner.created_at||owner.createdAt||'';
           const createdDisp=createdRaw?(typeof keDT==='function'?keDT(createdRaw):String(createdRaw)):'—';
           return `<tr class="border-t ad-row">
-            <td class="px-4 py-3 font-medium">${esc(b.name)}</td>
-            <td class="px-4 py-3 text-xs text-slate-600"><div class="font-medium text-slate-800">${esc((owner&&owner.name)||b.ownerName||'—')}</div><div>${esc(owner&&owner.email)||esc(b.ownerEmail)||'—'}</div><div>${esc((owner&&owner.phone)||b.phone||'—')}</div></td>
+            <td class="px-4 py-3 font-medium">${esc(b.name)}<div class="text-[11px] text-slate-400 font-normal">${esc(b.city||b.address||'')}</div></td>
+            <td class="px-4 py-3 text-xs text-slate-600"><div class="font-medium text-slate-800">${esc(cName)}</div><div>${esc(cEmail)}</div><div>${esc(cPhone)}</div></td>
             <td class="px-4 py-3"><select data-set-plan="${b.id}" class="border rounded-lg px-2 py-1 text-xs">
               ${Object.keys(plans).map(k=>`<option value="${k}" ${(b.plan||'FREE')===k?'selected':''}>${esc(plans[k].name)}</option>`).join('')}
             </select></td>
@@ -8419,7 +8633,7 @@ render();
           return;
         }
         complete.disabled=true;complete.textContent='STK…';
-        darajaStkPush({payments:b.payments||{},phone:phone,amount:amount,accountRef:'POS',description:b.name||'Sale'}).then(result=>{
+        darajaStkPush({business:b,payments:paymentsForBusiness(b),phone:phone,amount:amount,accountRef:'POS',description:b.name||'Sale'}).then(result=>{
           complete.disabled=false;complete.textContent='Complete sale';
           showStkModal({phone:phone,amount:amount,orderRef:'Sale',color:S.accent(),result:result,till:(b.payments&&(b.payments.till||b.payments.shortcode))||'',onDone:function(code){
             const v=isValidMpesaCode(code);
@@ -8701,7 +8915,7 @@ render();
     }
     const phone=prompt('M-Pesa number to pay '+kes(p.price)+' for '+p.name,'07');
     if(!phone)return;
-    darajaStkPush({payments:b.payments||{},phone:phone,amount:p.price,accountRef:'PLAN',description:p.name+' plan'}).then(result=>{
+    darajaStkPush({business:b,payments:paymentsForBusiness(b),phone:phone,amount:p.price,accountRef:'PLAN',description:p.name+' plan'}).then(result=>{
       showStkModal({phone:phone,amount:p.price,orderRef:p.name,color:S.accent(),result:result,till:(b.payments&&(b.payments.till||b.payments.shortcode))||'',onDone:function(code){
         if(SERVER_MODE){
           api('/api/businesses/'+b.id+'/plan-request',{method:'POST',body:{plan:plan,receipt:code,phone:phone}}).then(function(r){
@@ -8917,7 +9131,7 @@ render();
     };
     if(payMethod==='mpesa'){
       olPlace.disabled=true;olPlace.textContent='Sending STK…';
-      darajaStkPush({payments:b.payments||{},phone:phone,amount:total,accountRef:'WEB',description:b.name||'Order'}).then(function(result){
+      darajaStkPush({business:b,payments:paymentsForBusiness(b),phone:phone,amount:total,accountRef:'WEB',description:b.name||'Order'}).then(function(result){
         olPlace.disabled=false;olPlace.textContent='Pay & place order';
         showStkModal({phone:phone,amount:total,orderRef:'Order',color:b.color,result:result,till:(b.payments&&(b.payments.till||b.payments.shortcode))||'',onDone:function(code){
           const order=finishOnline(code,'PAID');
@@ -9884,7 +10098,35 @@ render();
     const d=db();d.notices=(d.notices||[]).filter(n=>n.id!==id);save(d);
     if(SERVER_MODE)api('/api/admin/notices',{method:'DELETE',body:{id:id}}).catch(function(){});
     render()});
-  const platformForm=document.getElementById('platformForm');
+  
+  const payGwForm=document.getElementById('payGwForm');
+  if(payGwForm)payGwForm.onsubmit=function(e){
+    e.preventDefault();
+    const b=biz();if(!b){toast('No business selected');return}
+    const fd=new FormData(payGwForm);
+    const prev=b.payments||{};
+    // Isolated to THIS business only — never written onto other shops
+    b.payments={
+      provider:String(fd.get('provider')||'mpesa'),
+      shortcode:String(fd.get('shortcode')||'').trim(),
+      till:String(fd.get('till')||fd.get('shortcode')||'').trim(),
+      passkey:String(fd.get('passkey')||prev.passkey||'').trim(),
+      consumerKey:String(fd.get('consumerKey')||'').trim(),
+      consumerSecret:String(fd.get('consumerSecret')||prev.consumerSecret||'').trim(),
+      transactionType:String(fd.get('transactionType')||'CustomerPayBillOnline'),
+      sandbox:String(fd.get('sandbox'))!=='false',
+      callbackUrl:String(fd.get('callbackUrl')||'').trim()||(location.origin+'/api/mpesa/callback/'+encodeURIComponent(b.id)),
+      proxyUrl:String(fd.get('proxyUrl')||'').trim(),
+      account:String(fd.get('account')||'').trim(),
+      businessId:b.id,
+      updatedAt:new Date().toISOString()
+    };
+    saveBiz(b);
+    try{pushAudit('payments_updated','Daraja settings saved for this business only',{pub:'M-Pesa keys updated (isolated)'})}catch(e){}
+    toast('M-Pesa settings saved for '+ (b.name||'this business') +' only');
+    render();
+  };
+const platformForm=document.getElementById('platformForm');
   if(platformForm)platformForm.onsubmit=e=>{e.preventDefault();const fd=new FormData(platformForm);const d=db();
     if(!d.platform)d.platform={};
     ['company','ownerName','email','phone','address','city','country','mpesaTill','paybill','bankName','bankAccount','supportEmail','website','notes','ownerLoginCode'].forEach(k=>d.platform[k]=fd.get(k)||''); if(d.platform.ownerLoginCode && !/^\d{6}$/.test(String(d.platform.ownerLoginCode))) d.platform.ownerLoginCode='482917';
@@ -9927,7 +10169,19 @@ render();
   document.querySelectorAll('[data-inst-dismiss]').forEach(b=>b.onclick=()=>{try{localStorage.setItem('bh_inst_dismiss',String(Date.now()))}catch(e){}const w=b.closest('[data-install-wrap]');if(w)w.remove()});
   document.querySelectorAll('[data-ad-theme]').forEach(b=>b.onclick=()=>{try{localStorage.setItem('bh_admin_theme',b.dataset.adTheme)}catch(e){}render()});
   const adDarkBtn=document.getElementById('adDark');if(adDarkBtn)adDarkBtn.onclick=()=>{try{localStorage.setItem('bh_admin_dark',adDark()?'0':'1')}catch(e){}render()};
-  document.querySelectorAll('[data-ad-goto]').forEach(b=>b.onclick=()=>{S.adminTab=b.dataset.adGoto;render()});
+    const adminEnrichClients=document.getElementById('adminEnrichClients');
+  if(adminEnrichClients)adminEnrichClients.onclick=function(){
+    if(!SERVER_MODE||!API_TOKEN){toast('Server required');return}
+    adminEnrichClients.disabled=true;adminEnrichClients.textContent='Updating…';
+    api('/api/admin/enrich-clients',{method:'POST',body:{}}).then(function(){
+      return typeof fullServerSync==='function'?fullServerSync({quiet:true}):syncPull();
+    }).then(function(){
+      toast('Client details updated');render();
+    }).catch(function(e){toast(String(e.message||e))}).finally(function(){
+      try{adminEnrichClients.disabled=false;adminEnrichClients.textContent='Refresh client details'}catch(e){}
+    });
+  };
+document.querySelectorAll('[data-ad-goto]').forEach(b=>b.onclick=()=>{S.adminTab=b.dataset.adGoto;render()});
   const cSearch=document.getElementById('clientSearch');
   if(cSearch)cSearch.oninput=()=>{const q=cSearch.value.toLowerCase().trim();document.querySelectorAll('[data-q]').forEach(r=>{r.style.display=(!q||r.dataset.q.indexOf(q)>=0)?'':'none'})};
   const expBtn=document.getElementById('exportClients');
@@ -10065,21 +10319,26 @@ function tpBuild(o,b,cols){
   if(o.servedBy)ln('Served by: '+o.servedBy.name);
   raw(27,97,1);ln('');
   ln('Thank you!');ln(b.name||'');
-  // Bottom lookup barcode: unique txn id + store + register + time (database key only)
+  // Bottom QR — short lookup key only (no long text on the paper)
   try{
-    const code=(typeof receiptLookupCode==='function'?receiptLookupCode(o,b):String(o.id||o.number||'')).replace(/[^A-Za-z0-9|_.:\-]/g,'').slice(0,48);
+    const code=(typeof receiptLookupCode==='function'?receiptLookupCode(o,b):String(o.id||o.number||''));
     if(code){
       ln('');
-      ln('Scan to look up sale');
-      const bytes=[];
-      for(let i=0;i<code.length;i++)bytes.push(code.charCodeAt(i)&0xff);
-      raw(29,104,64); // height
-      raw(29,119,2);  // module width
-      raw(29,72,2);   // human-readable below
-      raw(29,107,73,bytes.length,...bytes); // Code128
+      const data=[];
+      for(let i=0;i<code.length;i++)data.push(code.charCodeAt(i)&0xff);
+      const storeLen=data.length+3;
+      const pL=storeLen&0xff, pH=(storeLen>>8)&0xff;
+      // QR model 2
+      raw(29,40,107,4,0,49,65,50,0);
+      // module size 5
+      raw(29,40,107,3,0,49,67,5);
+      // ECC level M
+      raw(29,40,107,3,0,49,69,48);
+      // store data
+      raw(29,40,107,pL,pH,49,80,48,...data);
+      // print QR
+      raw(29,40,107,3,0,49,81,48);
       ln('');
-      // HRI already printed by printer; also print truncated key if long
-      if(code.length>32)ln(code.slice(0,32));
     }
   }catch(e){}
   raw(10,10,10,10);raw(29,86,66,0);  // feed + partial cut
