@@ -865,27 +865,83 @@ async function withBiz(id, fn) {
 }
 
 /* ---------- plan expiry ---------- */
-const PLAN_DAYS = 30; // plans are priced per month
+const PLAN_DAYS = 30; // nominal month; billing cycle is aligned to the 3rd
+const BILLING_DAY = 3; // all paid plans renew / end on the 3rd of the month (Kenya calendar)
 const dayDiff = (a, b2) => Math.round((new Date(a + 'T00:00:00+03:00') - new Date(b2 + 'T00:00:00+03:00')) / 86400000);
+
+/** Next billing date on (or after) fromDay — always a calendar 3rd in Kenya time. */
+function nextBillingThird(fromDay) {
+  const t = String(fromDay || today()).slice(0, 10);
+  const p = t.split('-').map(Number);
+  let y = p[0], m = p[1], d = p[2];
+  if (!y || !m || !d) {
+    const n = new Date();
+    y = n.getFullYear(); m = n.getMonth() + 1; d = n.getDate();
+  }
+  // On or before the 3rd → this month's 3rd; after the 3rd → next month's 3rd
+  if (d > BILLING_DAY) {
+    m += 1;
+    if (m > 12) { m = 1; y += 1; }
+  }
+  return y + '-' + String(m).padStart(2, '0') + '-' + String(BILLING_DAY).padStart(2, '0');
+}
+
+/** Days remaining until the next 3rd (0 on the 3rd itself). */
+function daysUntilBillingThird(fromDay) {
+  const t = String(fromDay || today()).slice(0, 10);
+  const next = nextBillingThird(t);
+  return Math.max(0, dayDiff(next, t));
+}
+
+/** Extend plan expiry to the next billing 3rd after the later of today and current expiry. */
+function renewToBillingThird(b) {
+  const t = today();
+  const cur = b.planExpiresAt ? String(b.planExpiresAt).slice(0, 10) : '';
+  // If already expires on a future 3rd, move to the 3rd after that; else next 3rd from today
+  let base = t;
+  if (cur && cur > t) {
+    // step one day past current expiry so nextBillingThird advances a full cycle when cur is already a 3rd
+    base = addDays(cur, 1);
+  }
+  b.planExpiresAt = nextBillingThird(base);
+  b.billingDay = BILLING_DAY;
+  return b.planExpiresAt;
+}
+
 function expiryOf(b) { // { kind, date } - the plan runs until the END of that day (Kenya time)
   const paid = b.plan && b.plan !== 'FREE';
   const date = paid ? b.planExpiresAt : b.trialEndsAt;
   return date ? { kind: paid ? 'plan' : 'trial', date: String(date).slice(0, 10) } : null;
 }
-// Existing paid clients had no expiry. Give them one once: last payment + 30 days, or, if that already passed,
-// 7 days from now so they get the alerts and time to renew instead of being shown as expired at once.
+
+// Existing paid clients: set/align planExpiresAt to the upcoming 3rd so remaining days = days until the 3rd.
 async function migratePlanExpiry() {
-  const rows = (await pool.query("SELECT id FROM businesses WHERE COALESCE(data->>'plan','FREE')<>'FREE' AND (data->>'planExpiresAt') IS NULL")).rows;
+  const rows = (await pool.query("SELECT id FROM businesses WHERE COALESCE(data->>'plan','FREE')<>'FREE'")).rows;
+  let n = 0;
   for (const r of rows) {
     await withBiz(r.id, async (b) => {
-      if (b.planExpiresAt || !b.plan || b.plan === 'FREE') return { status: 200, body: {} };
+      if (!b.plan || b.plan === 'FREE') return { status: 200, body: {} };
       const t = today();
-      const base = b.planPaidAt ? addDays(String(b.planPaidAt).slice(0, 10), PLAN_DAYS) : addDays(t, PLAN_DAYS);
-      b.planExpiresAt = base >= t ? base : addDays(t, 7);
-      return { save: b, status: 200, body: {} };
+      const cur = b.planExpiresAt ? String(b.planExpiresAt).slice(0, 10) : '';
+      const target = nextBillingThird(t);
+      // No expiry yet, or expiry not on a 3rd, or expiry already past → align to upcoming 3rd
+      const onThird = cur && /\d{4}-\d{2}-03$/.test(cur);
+      if (!cur || cur < t || !onThird) {
+        // Keep a future expiry that is already on a 3rd; otherwise set to next 3rd
+        if (cur && cur > t && onThird) {
+          b.billingDay = BILLING_DAY;
+          return { status: 200, body: {} };
+        }
+        b.planExpiresAt = target;
+        b.billingDay = BILLING_DAY;
+        n++;
+        return { save: b, status: 200, body: {} };
+      }
+      b.billingDay = BILLING_DAY;
+      return { status: 200, body: {} };
     });
   }
-  if (rows.length) console.log('[plans] expiry date set for', rows.length, 'existing paid business(es)');
+  if (n) console.log('[plans] aligned', n, 'existing paid business(es) to billing day the 3rd; remaining days until next 3rd =', daysUntilBillingThird(today()));
 }
 // Daily: email owners (only if SMTP is set up) when a plan/trial is 7, 3 or 1 day(s) from its end, and once when it has ended.
 async function runExpiryReminders() {
@@ -924,25 +980,22 @@ async function runExpiryReminders() {
 /** Algorithm 10.1 support: on the 3rd of every month, refresh plan windows for paid businesses
  *  (extend by one billing period if currently active) and write a platform audit entry. */
 async function runMonthlyPlanUpgrade() {
-  const now = new Date();
-  // Kenya-ish local day
-  const day = now.getUTCDate(); // use server day; operators can schedule TZ
-  const key = `monthlyUpgrade:${now.getUTCFullYear()}-${String(now.getUTCMonth()+1).padStart(2,'0')}`;
+  // Kenya calendar day (TZ is Africa/Nairobi on this process)
+  const t = today();
+  const day = Number(String(t).slice(8, 10));
+  const key = `monthlyUpgrade:${String(t).slice(0, 7)}`;
   const done = await getCfg(key, null);
   if (done) return;
-  if (day !== 3) return;
+  if (day !== BILLING_DAY) return;
   let n = 0;
   const rows = (await pool.query("SELECT id FROM businesses")).rows;
   for (const r of rows) {
     await withBiz(r.id, async (b) => {
       if (!b.plan || b.plan === 'FREE' || b.suspended) return { status: 200, body: {} };
-      const base = (b.planExpiresAt && b.planExpiresAt > today()) ? b.planExpiresAt : today();
-      // roll forward one month from current expiry
       try {
-        const d = new Date(base + 'T12:00:00Z');
-        d.setUTCMonth(d.getUTCMonth() + 1);
-        b.planExpiresAt = d.toISOString().slice(0, 10);
-        b.lastMonthlyUpgrade = today();
+        // On the 3rd: roll every active paid plan forward to next month's 3rd
+        renewToBillingThird(b);
+        b.lastMonthlyUpgrade = t;
         n++;
         return { save: b, status: 200, body: {} };
       } catch (e) {
@@ -950,9 +1003,54 @@ async function runMonthlyPlanUpgrade() {
       }
     });
   }
-  await setCfg(key, { at: new Date().toISOString(), upgraded: n });
-  await appendPlatformAudit({ action: 'monthly_plan_upgrade', detail: `Upgraded ${n} businesses on the 3rd`, at: new Date().toISOString() });
-  console.log('Monthly plan upgrade applied to', n, 'businesses');
+  await setCfg(key, { at: new Date().toISOString(), upgraded: n, billingDay: BILLING_DAY });
+  await appendPlatformAudit({ action: 'monthly_plan_upgrade', detail: `Upgraded ${n} businesses on the 3rd (next cycle)`, at: new Date().toISOString() });
+  console.log('Monthly plan upgrade applied to', n, 'businesses (aligned to the 3rd)');
+}
+
+
+/** Backfill owner name/email/phone + createdAt onto every business so admin always sees client details. */
+async function enrichBusinessOwnerDetails() {
+  const rows = (await pool.query(`
+    SELECT b.id, b.created_at AS biz_created, b.owner_id, u.name AS uname, u.email AS uemail, u.phone AS uphone, u.created_at AS user_created
+    FROM businesses b
+    LEFT JOIN users u ON u.id = b.owner_id
+  `)).rows;
+  let n = 0;
+  for (const r of rows) {
+    await withBiz(r.id, async (b) => {
+      let changed = false;
+      const set = (k, v) => {
+        const val = v == null ? '' : String(v).trim();
+        if (!val) return;
+        if (String(b[k] || '').trim() !== val) { b[k] = val; changed = true; }
+      };
+      set('ownerName', r.uname);
+      set('ownerEmail', r.uemail);
+      set('ownerPhone', r.uphone);
+      // business phone falls back to owner phone when empty
+      if (!(b.phone && String(b.phone).trim()) && r.uphone) { b.phone = String(r.uphone).trim(); changed = true; }
+      if (!b.createdAt && r.biz_created) {
+        try { b.createdAt = new Date(r.biz_created).toISOString(); changed = true; } catch (e) {}
+      }
+      if (!b.ownerCreatedAt && r.user_created) {
+        try { b.ownerCreatedAt = new Date(r.user_created).toISOString(); changed = true; } catch (e) {}
+      }
+      // keep a denormalized snapshot for admin lists
+      b.client = {
+        id: r.owner_id || b.ownerId || '',
+        name: b.ownerName || r.uname || '',
+        email: b.ownerEmail || r.uemail || '',
+        phone: b.ownerPhone || r.uphone || b.phone || '',
+        createdAt: b.ownerCreatedAt || (r.user_created ? new Date(r.user_created).toISOString() : null)
+      };
+      changed = true;
+      if (!changed) return { status: 200, body: {} };
+      n++;
+      return { save: b, status: 200, body: {} };
+    });
+  }
+  if (n) console.log('[admin] enriched client details on', n, 'business(es)');
 }
 
 async function init() {
@@ -985,12 +1083,94 @@ async function init() {
     if (r.rowCount) { await pool.query("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE role='admin')"); console.log('Admin credentials reset for', adminEmail, '- now remove ADMIN_RESET'); }
   }
   await migratePlanExpiry().catch((e) => console.warn('plan expiry migration', e.message));
+  await enrichBusinessOwnerDetails().catch((e) => console.warn('owner details enrich', e.message));
   await pool.query('DELETE FROM sessions WHERE expires_at<now()');
   setInterval(() => pool.query('DELETE FROM sessions WHERE expires_at<now()').catch(() => {}), 3600000).unref();
 }
 
 /* ---------- API ---------- */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+
+/* ---- Per-business M-Pesa Daraja (isolated credentials; never shared across clients) ---- */
+function bizPayments(b) {
+  const p = (b && b.payments && typeof b.payments === 'object') ? b.payments : {};
+  return {
+    provider: p.provider || 'mpesa',
+    shortcode: String(p.shortcode || p.till || '').trim(),
+    till: String(p.till || p.shortcode || '').trim(),
+    passkey: String(p.passkey || '').trim(),
+    consumerKey: String(p.consumerKey || '').trim(),
+    consumerSecret: String(p.consumerSecret || '').trim(),
+    transactionType: p.transactionType === 'CustomerBuyGoodsOnline' ? 'CustomerBuyGoodsOnline' : 'CustomerPayBillOnline',
+    sandbox: p.sandbox !== false,
+    callbackUrl: String(p.callbackUrl || '').trim(),
+    account: String(p.account || '').trim(),
+    proxyUrl: String(p.proxyUrl || '').trim()
+  };
+}
+function darajaConfigured(p) {
+  return !!(p.consumerKey && p.consumerSecret && p.passkey && (p.shortcode || p.till));
+}
+function darajaTs() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+}
+function normalizeMsisdnKe(phone) {
+  let s = String(phone || '').replace(/\D/g, '');
+  if (s.startsWith('0')) s = '254' + s.slice(1);
+  if (s.startsWith('7') || s.startsWith('1')) s = '254' + s;
+  if (!s.startsWith('254')) s = '254' + s;
+  return s.slice(0, 12);
+}
+async function darajaToken(p) {
+  const base = p.sandbox ? 'https://sandbox.safaricom.co.ke' : 'https://api.safaricom.co.ke';
+  const auth = Buffer.from(p.consumerKey + ':' + p.consumerSecret).toString('base64');
+  const res = await fetch(base + '/oauth/v1/generate?grant_type=client_credentials', {
+    headers: { Authorization: 'Basic ' + auth }
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) throw new Error(data.errorMessage || data.error_description || 'Daraja token failed');
+  return data.access_token;
+}
+async function darajaStkForBusiness(b, { phone, amount, accountRef, description, publicBase }) {
+  const p = bizPayments(b);
+  if (!darajaConfigured(p)) {
+    return { ok: true, via: 'demo', demo: true, message: 'Daraja keys not set for this business only — confirm with M-Pesa SMS code' };
+  }
+  const shortcode = p.shortcode || p.till;
+  const token = await darajaToken(p);
+  const ts = darajaTs();
+  const password = Buffer.from(shortcode + p.passkey + ts).toString('base64');
+  const base = p.sandbox ? 'https://sandbox.safaricom.co.ke' : 'https://api.safaricom.co.ke';
+  // Callback is always business-scoped so payments cannot land on another client
+  const cb = p.callbackUrl || (publicBase ? (publicBase.replace(/\/$/, '') + '/api/mpesa/callback/' + encodeURIComponent(b.id)) : '');
+  if (!cb) throw new Error('Set callback URL for this business (or PUBLIC_BASE_URL on server)');
+  const body = {
+    BusinessShortCode: shortcode,
+    Password: password,
+    Timestamp: ts,
+    TransactionType: p.transactionType,
+    Amount: Math.max(1, Math.round(Number(amount) || 1)),
+    PartyA: normalizeMsisdnKe(phone),
+    PartyB: shortcode,
+    PhoneNumber: normalizeMsisdnKe(phone),
+    CallBackURL: cb,
+    AccountReference: String(accountRef || p.account || ('B' + String(b.id).slice(0, 8))).slice(0, 12),
+    TransactionDesc: String(description || (b.name || 'Sale')).slice(0, 13)
+  };
+  const res = await fetch(base + '/mpesa/stkpush/v1/processrequest', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ResponseCode === '1' || data.errorCode) {
+    throw new Error(data.errorMessage || data.ResponseDescription || 'STK push failed for this business');
+  }
+  return { ok: true, via: 'daraja', businessId: b.id, data };
+}
 
 async function handleApi(req, res, pathname) {
   const method = req.method;
@@ -1269,11 +1449,13 @@ async function handleApi(req, res, pathname) {
           if (body.rejectPendingPlan) nb.pendingPlan = null;
           if (typeof body.planExpiresAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.planExpiresAt)) nb.planExpiresAt = body.planExpiresAt;
           if (body.plan && body.plan !== 'FREE') {
-            // new plan, a confirmed payment claim, or a plan with no expiry yet -> 30 days, added on top of any time still left
+            // new plan / confirmed payment → align expiry to the billing 3rd (remaining days = days until that 3rd)
             if (!(typeof body.planExpiresAt === 'string') && (b.plan !== body.plan || b.pendingPlan || !b.planExpiresAt)) {
-              nb.planExpiresAt = addDays(b.planExpiresAt && b.planExpiresAt > today() && b.plan === body.plan ? b.planExpiresAt : today(), PLAN_DAYS);
+              nb.planExpiresAt = b.planExpiresAt;
+              renewToBillingThird(nb);
             }
             nb.planPaidAt = today();
+            nb.billingDay = BILLING_DAY;
             nb.planReceipt = (b.pendingPlan && b.pendingPlan.receipt) || b.planReceipt || 'ADMIN-' + Date.now();
             nb.pendingPlan = null;
           }
@@ -1316,33 +1498,156 @@ async function handleApi(req, res, pathname) {
     return json(res, out.status, out.body);
   }
 
+
+  // Per-business STK: uses ONLY that business's Daraja keys (no platform / cross-client keys)
+  const stkMatch = pathname.match(/^\/api\/businesses\/([^/]+)\/mpesa\/stk$/);
+  if (stkMatch && method === 'POST') {
+    const u = await authUser(req);
+    if (!u) return json(res, 401, { error: 'Unauthorized' });
+    const id = stkMatch[1];
+    const row = (await pool.query('SELECT * FROM businesses WHERE id=$1', [id])).rows[0];
+    if (!row) return json(res, 404, { error: 'Business not found' });
+    if (!isAdmin(u) && row.owner_id !== u.id) return json(res, 403, { error: 'Forbidden — not your business' });
+    const b = bizOut(row);
+    const body = await readBody(req);
+    const phone = str(body.phone, 40);
+    const amount = Number(body.amount) || 0;
+    if (!phone || amount < 1) return json(res, 400, { error: 'phone and amount required' });
+    const publicBase = process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL || '';
+    try {
+      const result = await darajaStkForBusiness(b, {
+        phone, amount,
+        accountRef: str(body.accountRef || body.orderRef, 12) || undefined,
+        description: str(body.description, 13) || undefined,
+        publicBase
+      });
+      await withBiz(id, async (biz) => {
+        if (!biz.mpesaPending) biz.mpesaPending = [];
+        biz.mpesaPending.unshift({
+          id: uid(),
+          at: new Date().toISOString(),
+          phone: normalizeMsisdnKe(phone),
+          amount: Math.round(amount),
+          checkoutRequestId: (result.data && (result.data.CheckoutRequestID || result.data.CheckoutRequestId)) || null,
+          merchantRequestId: (result.data && result.data.MerchantRequestID) || null,
+          via: result.via,
+          businessId: id
+        });
+        biz.mpesaPending = biz.mpesaPending.slice(0, 100);
+        return { save: biz, status: 200, body: {} };
+      });
+      return json(res, 200, result);
+    } catch (e) {
+      return json(res, 400, { error: e.message || 'STK failed' });
+    }
+  }
+
+  // Safaricom callback — scoped by business id (payments never shared across clients)
+  const cbMatch = pathname.match(/^\/api\/mpesa\/callback\/([^/]+)$/);
+  if (cbMatch && method === 'POST') {
+    const id = cbMatch[1];
+    const body = await readBody(req);
+    const row = (await pool.query('SELECT * FROM businesses WHERE id=$1', [id])).rows[0];
+    if (!row) return json(res, 404, { error: 'Unknown business' });
+    try {
+      await withBiz(id, async (biz) => {
+        if (!biz.mpesaCallbacks) biz.mpesaCallbacks = [];
+        const stk = body.Body && body.Body.stkCallback ? body.Body.stkCallback : body;
+        const meta = {};
+        ((stk.CallbackMetadata && stk.CallbackMetadata.Item) || []).forEach((it) => {
+          if (it && it.Name) meta[it.Name] = it.Value;
+        });
+        biz.mpesaCallbacks.unshift({
+          id: uid(),
+          at: new Date().toISOString(),
+          businessId: id,
+          resultCode: stk.ResultCode,
+          resultDesc: stk.ResultDesc,
+          checkoutRequestId: stk.CheckoutRequestID || stk.CheckoutRequestId,
+          merchantRequestId: stk.MerchantRequestID,
+          amount: meta.Amount,
+          mpesaReceiptNumber: meta.MpesaReceiptNumber,
+          phone: meta.PhoneNumber
+        });
+        biz.mpesaCallbacks = biz.mpesaCallbacks.slice(0, 200);
+        if (meta.MpesaReceiptNumber) {
+          if (!biz.usedMpesaCodes) biz.usedMpesaCodes = [];
+          const code = String(meta.MpesaReceiptNumber).toUpperCase();
+          if (!biz.usedMpesaCodes.some((x) => String(x.code || x).toUpperCase() === code)) {
+            biz.usedMpesaCodes.unshift({ code, at: new Date().toISOString(), source: 'callback', businessId: id });
+            biz.usedMpesaCodes = biz.usedMpesaCodes.slice(0, 500);
+          }
+        }
+        return { save: biz, status: 200, body: {} };
+      });
+    } catch (e) {
+      console.warn('mpesa callback', id, e.message);
+    }
+    return json(res, 200, { ResultCode: 0, ResultDesc: 'Accepted' });
+  }
+
   if (pathname === '/api/admin/overview' && method === 'GET') {
     const u = await authUser(req);
     if (!isAdmin(u)) return json(res, 403, { error: 'Admin only' });
-    const clients = (await pool.query("SELECT * FROM users WHERE role<>'admin' ORDER BY created_at")).rows;
+    const clients = (await pool.query("SELECT * FROM users WHERE role<>'admin' ORDER BY created_at DESC")).rows;
     const bizs = (await pool.query(
-      `SELECT id, owner_id, data->>'name' AS name, data->>'plan' AS plan, data->>'suspended' AS suspended,
-              data->>'createdAt' AS "createdAt", data->>'trialEndsAt' AS "trialEndsAt", data->'onlineStore' AS "onlineStore"
-       FROM businesses ORDER BY created_at`
+      `SELECT b.id, b.owner_id, b.created_at AS biz_created,
+              b.data->>'name' AS name,
+              b.data->>'plan' AS plan,
+              b.data->>'suspended' AS suspended,
+              b.data->>'createdAt' AS "createdAt",
+              b.data->>'trialEndsAt' AS "trialEndsAt",
+              b.data->'onlineStore' AS "onlineStore",
+              b.data->>'phone' AS phone,
+              b.data->>'address' AS address,
+              b.data->>'city' AS city,
+              b.data->>'ownerName' AS "ownerName",
+              b.data->>'ownerEmail' AS "ownerEmail",
+              b.data->>'ownerPhone' AS "ownerPhone",
+              u.name AS uname, u.email AS uemail, u.phone AS uphone, u.created_at AS user_created
+       FROM businesses b
+       LEFT JOIN users u ON u.id = b.owner_id
+       ORDER BY b.created_at DESC`
     )).rows;
     const planCounts = {};
     bizs.forEach((b) => { const k = b.plan || 'FREE'; planCounts[k] = (planCounts[k] || 0) + 1; });
     return json(res, 200, {
       clients: clients.map(publicUser),
-      businesses: bizs.map((b) => ({
-        id: b.id,
-        name: b.name || 'Unnamed',
-        ownerId: b.owner_id,
-        plan: b.plan || 'FREE',
-        suspended: b.suspended === true || b.suspended === 'true',
-        createdAt: b.createdAt,
-        trialEndsAt: b.trialEndsAt,
-        onlineStore: b.onlineStore !== false && b.onlineStore !== 'false'
-      })),
+      businesses: bizs.map((b) => {
+        const ownerName = b.ownerName || b.uname || '';
+        const ownerEmail = b.ownerEmail || b.uemail || '';
+        const ownerPhone = b.ownerPhone || b.uphone || b.phone || '';
+        const createdAt = b.createdAt || (b.biz_created ? new Date(b.biz_created).toISOString() : null);
+        return {
+          id: b.id,
+          name: b.name || 'Unnamed',
+          ownerId: b.owner_id,
+          plan: b.plan || 'FREE',
+          suspended: b.suspended === true || b.suspended === 'true',
+          createdAt,
+          trialEndsAt: b.trialEndsAt,
+          onlineStore: b.onlineStore !== false && b.onlineStore !== 'false',
+          phone: b.phone || ownerPhone || '',
+          address: b.address || '',
+          city: b.city || '',
+          ownerName,
+          ownerEmail,
+          ownerPhone,
+          ownerCreatedAt: b.user_created ? new Date(b.user_created).toISOString() : null,
+          client: { name: ownerName, email: ownerEmail, phone: ownerPhone, createdAt: b.user_created ? new Date(b.user_created).toISOString() : null }
+        };
+      }),
       planCounts, plans: mergePlans(await getCfg('plans', DEFAULT_PLANS)), platform: await getCfg('platform', DEFAULT_PLATFORM),
       notices: await getCfg('notices', []),
-      totals: { clients: clients.length, businesses: bizs.length, suspended: bizs.filter((b) => b.suspended === 'true').length }
+      totals: { clients: clients.length, businesses: bizs.length, suspended: bizs.filter((b) => b.suspended === true || b.suspended === 'true').length }
     });
+  }
+
+  if (pathname === '/api/admin/enrich-clients' && method === 'POST') {
+    const u = await authUser(req);
+    if (!isAdmin(u)) return json(res, 403, { error: 'Admin only' });
+    await enrichBusinessOwnerDetails();
+    return json(res, 200, { ok: true });
   }
 
   if (pathname === '/api/admin/users/reset-password' && method === 'POST') {

@@ -1,3 +1,17 @@
+# Plan billing on the 3rd — remaining days for existing clients
+
+- Paid plans align to the **3rd of each month** (Kenya calendar).
+- Existing paid clients without a 3rd-aligned expiry get  set to the **next 3rd**; remaining days = days until that date.
+- Renew / admin confirm / monthly job on the 3rd roll forward to the **following** month’s 3rd.
+- UI shows e.g. "5 days left (until the 3rd)". Trials unchanged (still short trial window).
+
+# Receipt QR (short key, no text on paper)
+
+- Receipt lookup uses a **short** key: NXR:{transactionId} (full sale stays in the database).
+- On-screen and print receipts show a **QR code only** at the bottom — the long code text is not printed.
+- Thermal printers print ESC/POS QR (not a long Code128 barcode).
+- Existing clients: additive only. Old long NXR|… codes still resolve; existing orders/stock/users are not migrated or wiped. New fields (lookupCode, cotm*) are optional.
+
 # Receipt lookup barcode (bottom of receipt)
 
 - Each receipt prints a barcode at the **bottom** encoding a unique transaction lookup key:
