@@ -1909,11 +1909,73 @@ async function handleApi(req, res, pathname) {
     if (!t) return json(res, 404, { error: 'Ticket not found' });
     if (!isAdmin(u) && t.userId !== u.id) return json(res, 403, { error: 'Forbidden' });
     t.messages = t.messages || [];
-    t.messages.push({ at: new Date().toISOString(), from: u.email, body: str(body.body, 5000), admin: isAdmin(u) });
+    const msg = { at: new Date().toISOString(), from: u.email, body: str(body.body, 5000), admin: isAdmin(u) };
+    t.messages.push(msg);
     if (body.status && isAdmin(u)) t.status = body.status;
     if (isAdmin(u) && body.status === 'resolved') t.resolvedAt = new Date().toISOString();
+    // Notify the client (ticket owner) so they see the reply in the bell
+    if (isAdmin(u) && t.userId) {
+      t.clientUnread = true;
+      t.lastAdminReplyAt = msg.at;
+      const notes = await getCfg('userNotifications', []);
+      notes.unshift({
+        id: uid(),
+        userId: t.userId,
+        type: body.status === 'resolved' ? 'ticket_resolved' : 'ticket_reply',
+        title: body.status === 'resolved' ? 'Ticket resolved' : 'Support reply',
+        body: (str(body.body, 280) || ('Update on: ' + (t.subject || 'your ticket'))),
+        ticketId: t.id,
+        subject: t.subject || 'Support',
+        at: msg.at,
+        read: false
+      });
+      await setCfg('userNotifications', notes.slice(0, 500));
+    }
     await setCfg('supportTickets', all);
     return json(res, 200, { ticket: t });
+  }
+
+  if (pathname === '/api/notifications' && method === 'GET') {
+    const u = await authUser(req);
+    if (!u) return json(res, 401, { error: 'Unauthorized' });
+    const all = await getCfg('userNotifications', []);
+    const mine = all.filter((n) => n.userId === u.id).slice(0, 80);
+    return json(res, 200, { notifications: mine, unread: mine.filter((n) => !n.read).length });
+  }
+
+  if (pathname === '/api/notifications/read' && method === 'POST') {
+    const u = await authUser(req);
+    if (!u) return json(res, 401, { error: 'Unauthorized' });
+    const body = await readBody(req);
+    const all = await getCfg('userNotifications', []);
+    const ids = Array.isArray(body.ids) ? body.ids.map(String) : (body.id ? [String(body.id)] : []);
+    const markAll = !!body.all;
+    let changed = 0;
+    for (const n of all) {
+      if (n.userId !== u.id) continue;
+      if (markAll || ids.includes(String(n.id))) {
+        if (!n.read) { n.read = true; n.readAt = new Date().toISOString(); changed++; }
+      }
+    }
+    // Also clear clientUnread on related tickets
+    if (markAll || ids.length) {
+      const tickets = await getCfg('supportTickets', []);
+      let tChanged = false;
+      for (const t of tickets) {
+        if (t.userId === u.id && t.clientUnread) {
+          if (markAll || ids.some((id) => {
+            const n = all.find((x) => String(x.id) === id);
+            return n && n.ticketId === t.id;
+          })) {
+            t.clientUnread = false;
+            tChanged = true;
+          }
+        }
+      }
+      if (tChanged) await setCfg('supportTickets', tickets);
+    }
+    await setCfg('userNotifications', all);
+    return json(res, 200, { ok: true, marked: changed });
   }
 
   if (pathname === '/api/admin/platform-stats' && method === 'GET') {
