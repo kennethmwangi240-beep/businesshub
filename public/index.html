@@ -267,6 +267,42 @@ html,body{width:100%;max-width:100vw;overflow-x:hidden;margin:0;padding:0;box-si
 .hidden{display:none}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 
+
+/* === Large screens: fill width, no “hanging” sidebar gap === */
+html,body{height:100%;}
+#root,.layout,#workerLayout{min-height:100%;}
+.main-wrap,#workerMain{
+  overflow-x:hidden!important;
+  overflow-y:auto!important;
+  -webkit-overflow-scrolling:touch;
+}
+.main-wrap > .p-4,.main-wrap main,#workerMain .worker-content,#appContent{
+  width:100%!important;
+  max-width:100%!important;
+  box-sizing:border-box!important;
+}
+@media (min-width:1024px){
+  :root{--sidebar-w:240px}
+  .main-wrap,#workerMain{margin-left:var(--sidebar-w)!important;width:calc(100vw - var(--sidebar-w))!important;max-width:calc(100vw - var(--sidebar-w))!important}
+  .sidebar,#workerSidebar{width:var(--sidebar-w)!important;min-width:var(--sidebar-w)!important;max-width:var(--sidebar-w)!important}
+  /* POS product grid grows with screen */
+  .pos-product-grid{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))!important;gap:12px!important}
+}
+@media (min-width:1280px){
+  :root{--sidebar-w:260px}
+  .pos-product-grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))!important}
+  .pos-layout{display:grid!important;grid-template-columns:minmax(0,1fr) 340px!important;gap:1.25rem!important;align-items:start!important}
+}
+@media (min-width:1536px){
+  :root{--sidebar-w:280px}
+  .pos-product-grid{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))!important}
+  .pos-layout{grid-template-columns:minmax(0,1fr) 380px!important}
+}
+@media (min-width:1800px){
+  .pos-product-grid{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))!important}
+}
+/* Sticky cart stays in viewport on tall screens */
+.pos-cart-panel{max-height:calc(100vh - 5rem);overflow-y:auto}
 /* === FINAL layout lock (online + offline) === */
 :root{--sidebar-w:240px}
 html,body,#root{width:100%!important;max-width:100vw!important;overflow-x:hidden!important;margin:0!important;padding:0!important;position:relative!important;left:0!important}
@@ -690,6 +726,18 @@ html[data-theme="dark"] [class*="text-slate-8"],html[data-theme="dark"] [class*=
 html[data-theme="dark"] .bg-slate-100,html[data-theme="dark"] .bg-gray-50,html[data-theme="dark"] .bg-gray-100{background:#1b2740!important}
 html[data-theme="dark"] .hover\:bg-slate-50:hover{background:#243350!important}
 html[data-theme="dark"] [style*="--tile"],html[data-theme="dark"] .stat-tile{color:#e2e8f0}
+
+.notif-wrap{position:relative}
+.notif-badge{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#dc2626;color:#fff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;line-height:1}
+.notif-panel{position:absolute;right:0;top:calc(100% + 8px);width:min(360px,92vw);max-height:min(70vh,420px);background:#fff;border:1px solid #e2e8f0;border-radius:14px;box-shadow:0 12px 40px rgba(15,23,42,.15);z-index:60;display:flex;flex-direction:column;overflow:hidden}
+.notif-panel-head{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid #f1f5f9}
+.notif-panel-body{overflow-y:auto;max-height:360px}
+.notif-item{display:block;width:100%;text-align:left;padding:10px 12px;border-bottom:1px solid #f8fafc;background:#fff;cursor:pointer}
+.notif-item:hover{background:#f8fafc}
+.notif-item.unread{background:#f0fdfa}
+.notif-title{font-size:13px;font-weight:600;color:#0f172a}
+.notif-body{font-size:12px;color:#475569;margin-top:2px;line-height:1.35}
+.notif-meta{font-size:10px;color:#94a3b8;margin-top:4px}
 </style>
 </head>
 <body>
@@ -1903,6 +1951,10 @@ async function syncPull(){
       try{
         const tk=await api('/api/support/tickets');
         d.supportTickets=tk.tickets||[];
+        try{
+          const nn=await api('/api/notifications');
+          if(nn&&nn.notifications){d.notifications=nn.notifications;save(d);mergeNotifications(nn.notifications)}
+        }catch(e2){mergeNotifications([])}
       }catch(e){d.supportTickets=d.supportTickets||[]}
     }else{
       const full = await api('/api/businesses');
@@ -2795,39 +2847,71 @@ function markOfflineSynced(){
     toast(q.length+' offline sale(s) synced');
   }catch(e){}
 }
+function shiftDeviceId(){
+  try{
+    if(typeof cotmDeviceId==='function')return cotmDeviceId();
+  }catch(e){}
+  try{
+    let id=localStorage.getItem('bh_shift_device');
+    if(!id){id='dev-'+Math.random().toString(36).slice(2,10);localStorage.setItem('bh_shift_device',id)}
+    return id;
+  }catch(e){return 'dev-local'}
+}
+function openShifts(b){
+  return (b&&b.shifts||[]).filter(function(s){return s&&s.status==='open'});
+}
+/** Prefer this worker's open shift. Without workerId: logged-in worker, else any open on this device, else null (do not assume global single shift). */
 function currentShift(b,workerId){
   if(!b||!b.shifts)return null;
-  const open=(b.shifts||[]).filter(s=>s.status==='open');
-  if(workerId){
-    const w=(b.workers||[]).find(x=>x.id===workerId);const nm=w?((w.firstName||w.name||'')+' '+(w.lastName||'')).trim():'';
-    return open.find(s=>s.workerId===workerId||(!s.workerId&&nm&&s.openedBy===nm))||null;
+  const open=openShifts(b);
+  if(!open.length)return null;
+  let wid=workerId;
+  if(!wid){
+    try{
+      const cw=typeof currentWorker==='function'?currentWorker():null;
+      if(cw&&cw.worker)wid=cw.worker.id;
+    }catch(e){}
   }
-  return open[0]||null;
+  if(wid){
+    const w=(b.workers||[]).find(function(x){return x.id===wid});
+    const nm=w?((w.firstName||w.name||'')+' '+(w.lastName||'')).trim():'';
+    const mine=open.find(function(s){return s.workerId===wid||(!s.workerId&&nm&&s.openedBy===nm)});
+    if(mine)return mine;
+  }
+  // Same device only — multipoint: other tills may have other open shifts
+  const dev=shiftDeviceId();
+  const onDev=open.find(function(s){return s.deviceId===dev});
+  if(onDev)return onDev;
+  return null;
 }
 
 
+function unlockWorkerRecord(w){
+  if(!w)return;
+  w.saleLocked=false;
+  w.pinLocked=false;
+  w.saleFails=0;
+  w.pinFails=0;
+  w.saleLockedAt=null;
+  w.pinLockedAt=null;
+}
 function requireWorkerSalePassword(onOk){
   try{
     const b=biz();
     const cw=currentWorker();
-    if(cw){
-      openModal(`<h3 class="text-lg font-bold mb-2">Confirm sale</h3>
-        <p class="text-sm text-slate-500 mb-2">Worker: <b>${esc(cw.worker.name)}</b></p>
-        <input id="wSalePw" type="password" class="w-full border rounded-xl px-3 py-2.5 mb-3" placeholder="Your worker password"/>
-        <p id="wSaleErr" class="hidden text-sm text-red-600 mb-2"></p>
-        <button type="button" id="wSaleOk" class="w-full py-3 rounded-xl text-white font-semibold" style="background:${S.accent()}">Confirm</button>
-        <button type="button" id="pinCancel" class="w-full py-2 text-sm text-slate-500 mt-2">Cancel</button>`);
-      document.getElementById('pinCancel').onclick=closeModal;
-      document.getElementById('wSaleOk').onclick=()=>{
-        const pw=document.getElementById('wSalePw').value;
-        if(pw!==String(cw.worker.password||'')){
-          document.getElementById('wSaleErr').textContent='Incorrect password';
-          document.getElementById('wSaleErr').classList.remove('hidden');
-          return;
-        }
-        S._servedBy={id:cw.worker.id,name:(cw.worker.firstName||cw.worker.name||''),role:cw.worker.role};
-        closeModal();onOk();
-      };
+    // Worker already logged in: login password is enough — do not ask again on every sale
+    if(cw&&cw.worker){
+      if(cw.worker.suspended){
+        openModal(`<h3 class="text-lg font-bold mb-2 text-red-700">Worker suspended</h3>
+          <p class="text-sm text-slate-600 mb-3">Ask the owner to reactivate this account under Workers.</p>
+          <button type="button" id="pinCancel" class="w-full py-2.5 rounded-xl border">Close</button>`);
+        document.getElementById('pinCancel').onclick=closeModal;
+        return;
+      }
+      unlockWorkerRecord(cw.worker);
+      try{ const bb=biz(); if(bb) saveBiz(bb); }catch(e){}
+      S._servedBy={id:cw.worker.id,name:(cw.worker.firstName||cw.worker.name||''),role:cw.worker.role};
+      if(typeof onOk==='function')onOk();
       return;
     }
     if(b&&b.requireWorkerSalePassword&&(b.workers||[]).length){
@@ -2914,21 +2998,31 @@ function requireSaleAuth(onOk){
   const cw = (typeof currentWorker==='function') ? currentWorker() : null;
   const worker = (typeof workerOnShift==='function') ? workerOnShift(b) : null;
   if(cw && cw.worker){
-    if(cw.worker.saleLocked||cw.worker.pinLocked||cw.worker.suspended){
-      openModal(`<h3 class="text-lg font-bold mb-2 text-red-700">Sale locked</h3>
-        <p class="text-sm text-slate-600 mb-3">Account locked for <b>${esc(cw.worker.name||'worker')}</b>. Ask the owner/admin to unlock.</p>
+    if(cw.worker.suspended){
+      openModal(`<h3 class="text-lg font-bold mb-2 text-red-700">Worker suspended</h3>
+        <p class="text-sm text-slate-600 mb-3">Account suspended for <b>${esc(cw.worker.name||'worker')}</b>. Ask the owner to reactivate under Workers.</p>
         <button type="button" id="pinCancel" class="w-full py-2.5 rounded-xl border">Close</button>`);
       document.getElementById('pinCancel').onclick=closeModal;
       return;
     }
+    // Logged-in worker: clear any old lock flags and complete sale without password
+    unlockWorkerRecord(cw.worker);
+    try{ saveBiz(b); }catch(e){}
     S._servedBy={id:cw.worker.id,name:(cw.worker.firstName||cw.worker.name||''),role:cw.worker.role};
     if(typeof onOk==='function')onOk();
     return;
   }
   if(worker){
+    if(worker.suspended){
+      openModal(`<h3 class="text-lg font-bold mb-2 text-red-700">Worker suspended</h3>
+        <p class="text-sm text-slate-600 mb-3"><b>${esc(worker.name||'worker')}</b> is suspended. Owner can reactivate under Workers.</p>
+        <button type="button" id="pinCancel" class="w-full py-2.5 rounded-xl border">Close</button>`);
+      document.getElementById('pinCancel').onclick=closeModal;
+      return;
+    }
     if(worker.saleLocked||worker.pinLocked){
       openModal(`<h3 class="text-lg font-bold mb-2 text-red-700">Sale locked</h3>
-        <p class="text-sm text-slate-600 mb-3">Too many wrong password attempts for <b>${esc(worker.name||'worker')}</b>. Ask the owner/admin to unlock.</p>
+        <p class="text-sm text-slate-600 mb-3">Sales locked for <b>${esc(worker.name||'worker')}</b>. Owner: open <b>Workers</b> and tap <b>Unlock</b>.</p>
         <button type="button" id="pinCancel" class="w-full py-2.5 rounded-xl border">Close</button>`);
       document.getElementById('pinCancel').onclick=closeModal;
       return;
@@ -4555,7 +4649,7 @@ function ownerSidebar(b,accent,user,bizSwitch){
   const cartN=Math.round(cartCount());
   // [view key, label, icon, badge, badge style]
   const groups=[
-    {id:'main',label:'',items:[['dashboard','Dashboard','home'],['wallet','Wallet & trends','trend']]},
+    {id:'main',label:'',items:[['dashboard','Dashboard','home'],['wallet','Wallet & trends','trend'],['analysis','Analysis','chart']]},
     {id:'sales',label:'Sales',items:[['shop','Shop (POS)','cart',cartN,'soft'],['invoices','Invoices','file'],['quotations','Quotations','clip'],['marketplace','Marketplace','globe'],['onlineorders','Online orders','globe',newOnline,'']]},
     {id:'catalog',label:'Catalog',items:[['products','Products','tag'],['stock','Stock','box',lowN,'warn'],['purchases','Purchases','download']]},
     {id:'people',label:'Customers',items:[['customers','Customers','users'],['loyalty','Loyalty','heart']]},
@@ -4620,6 +4714,7 @@ function viewApp(){
     if(S.viewInvoiceId)main=secInvoiceDetail(b,accent);
     else if(S.appView==='dashboard')main=secDash(b,accent);
     else if(S.appView==='wallet')main=secWallet(b,accent);
+    else if(S.appView==='analysis')main=secAnalysis(b,accent);
     else if(S.appView==='shop')main=secShop(b,accent);
     else if(S.appView==='stock')main=secStock(b,accent);
     else if(S.appView==='products')main=secProducts(b,accent);
@@ -4645,7 +4740,7 @@ function viewApp(){
     else if(S.appView==='settings')main=secSettings(b,accent);
     else main=secDash(b,accent);
   }catch(e){main=`<div class="p-4 text-red-600">${esc(String(e))}</div>`;console.error(e)}
-  const titles={dashboard:'Dashboard',wallet:'Wallet & trends',shop:'Shop (POS)',stock:'Stock',products:'Products',purchases:'Purchases',customers:'Customers',quotations:'Quotations',invoices:'Invoices',expenses:'Finance',reports:'Reports',marketplace:'Marketplace',onlineorders:'Online store',orders:'Online orders',delivery:'Delivery',branches:'Branches',team:'Workers',wperms:'Worker permissions',wperf:'Worker performance',wsched:'Worker schedule',loyalty:'Loyalty',shifts:'Worker shifts',ai:'AI assistant',help:'User guide',settings:'Settings'};
+  const titles={dashboard:'Dashboard',wallet:'Wallet & trends',analysis:'Business analysis',shop:'Shop (POS)',stock:'Stock',products:'Products',purchases:'Purchases',customers:'Customers',quotations:'Quotations',invoices:'Invoices',expenses:'Finance',reports:'Reports',marketplace:'Marketplace',onlineorders:'Online store',orders:'Online orders',delivery:'Delivery',branches:'Branches',team:'Workers',wperms:'Worker permissions',wperf:'Worker performance',wsched:'Worker schedule',loyalty:'Loyalty',shifts:'Worker shifts',ai:'AI assistant',help:'User guide',settings:'Settings'};
   return `<div class="layout">
   ${ownerSidebar(b,accent,user,bizSwitch)}
   <div class="main-wrap">
@@ -4655,6 +4750,7 @@ function viewApp(){
         <h1 class="font-semibold text-lg truncate">${S.viewInvoiceId?'Invoice':(titles[S.appView]||'Dashboard')}</h1>
       </div>
       <div class="flex items-center gap-2">
+        ${notifBellHtml()}
         <button type="button" id="themeToggle" class="text-xs px-2.5 py-1.5 rounded-lg border bg-white" title="Theme">◐ Theme</button>
         ${installBtn('text-xs px-3 py-1.5 rounded-lg','Install app',accent)}
         <span class="text-xs px-2 py-1 rounded-full bg-slate-100">${cartCount()} in cart</span>
@@ -4663,6 +4759,315 @@ function viewApp(){
     </header>
     <main class="p-4 md:p-6 flex-1">${expiryBanner(b,false)}${main}</main>
   </div></div>`;
+}
+
+
+
+/* ===== Client notifications (admin replies, system) ===== */
+function clientNotifs(){
+  try{
+    const d=db();
+    return Array.isArray(d.notifications)?d.notifications:[];
+  }catch(e){return []}
+}
+function unreadNotifCount(){
+  return clientNotifs().filter(function(n){return n&&!n.read}).length;
+}
+
+async function refreshClientNotifications(){
+  if(!(SERVER_MODE&&API_TOKEN))return;
+  try{
+    const data=await api('/api/notifications');
+    if(data&&Array.isArray(data.notifications))mergeNotifications(data.notifications);
+    try{
+      const t=await api('/api/support/tickets');
+      if(t&&Array.isArray(t.tickets)){
+        const d=db();d.supportTickets=t.tickets;save(d);
+        mergeNotifications([]);
+      }
+    }catch(e){}
+  }catch(e){console.warn('notifications',e)}
+}
+function mergeNotifications(list){
+  try{
+    const d=db();
+    const cur=Array.isArray(d.notifications)?d.notifications:[];
+    const byId={};
+    cur.forEach(function(n){if(n&&n.id)byId[n.id]=n});
+    (list||[]).forEach(function(n){
+      if(!n||!n.id)return;
+      const prev=byId[n.id];
+      byId[n.id]=Object.assign({},prev||{},n,{read:!!(prev&&prev.read)||!!n.read});
+    });
+    // From tickets with admin replies not yet notified offline
+    const me=(d.users||[]).find(function(u){return u.id===d.session});
+    const myId=me&&me.id;
+    (d.supportTickets||[]).forEach(function(t){
+      if(!t||(myId&&t.userId!==myId&&t.ownerId!==myId))return;
+      const adminMsgs=(t.messages||[]).filter(function(m){return m&&m.admin});
+      if(!adminMsgs.length)return;
+      const last=adminMsgs[adminMsgs.length-1];
+      const nid='ticket-'+t.id+'-'+(last.at||'');
+      if(!byId[nid]){
+        byId[nid]={
+          id:nid,type:'ticket_reply',title:'Support reply',
+          body:String(last.body||'').slice(0,280),
+          ticketId:t.id,subject:t.subject||'Support',at:last.at||new Date().toISOString(),
+          read:!t.clientUnread
+        };
+      }
+    });
+    d.notifications=Object.keys(byId).map(function(k){return byId[k]})
+      .sort(function(a,c){return String(c.at||'').localeCompare(String(a.at||''))})
+      .slice(0,100);
+    save(d);
+  }catch(e){console.warn('mergeNotifications',e)}
+}
+function markNotifsRead(ids,all){
+  const d=db();
+  const set=all?null:new Set((ids||[]).map(String));
+  (d.notifications||[]).forEach(function(n){
+    if(!n)return;
+    if(all||(set&&set.has(String(n.id)))){n.read=true;n.readAt=new Date().toISOString()}
+  });
+  if(all||(ids&&ids.length)){
+    (d.supportTickets||[]).forEach(function(t){
+      if(!t)return;
+      if(all)t.clientUnread=false;
+      else if(ids.some(function(id){
+        const n=(d.notifications||[]).find(function(x){return String(x.id)===String(id)});
+        return n&&n.ticketId===t.id;
+      }))t.clientUnread=false;
+    });
+  }
+  save(d);
+  if(SERVER_MODE&&API_TOKEN){
+    api('/api/notifications/read',{method:'POST',body:all?{all:true}:{ids:ids||[]}}).catch(function(){});
+  }
+}
+function notifBellHtml(){
+  const n=unreadNotifCount();
+  const open=!!S.notifOpen;
+  const list=clientNotifs().slice(0,30);
+  const items=list.length?list.map(function(x){
+    return `<button type="button" class="notif-item ${x.read?'':'unread'}" data-notif-id="${esc(x.id)}" data-ticket-id="${esc(x.ticketId||'')}">
+      <div class="notif-title">${esc(x.title||'Notification')}</div>
+      <div class="notif-body">${esc(String(x.body||'').slice(0,120))}</div>
+      <div class="notif-meta">${esc(x.subject||'')} · ${esc(String(x.at||'').replace('T',' ').slice(0,16))}</div>
+    </button>`;
+  }).join(''):`<p class="text-sm text-slate-500 p-4 text-center">No notifications yet</p>`;
+  return `<div class="notif-wrap relative">
+    <button type="button" id="notifBellBtn" class="relative p-2 rounded-lg border bg-white text-slate-700" title="Notifications" aria-label="Notifications">
+      <span style="font-size:16px">🔔</span>
+      ${n?`<span class="notif-badge">${n>99?'99+':n}</span>`:''}
+    </button>
+    ${open?`<div id="notifPanel" class="notif-panel">
+      <div class="notif-panel-head">
+        <span class="font-semibold text-sm">Notifications</span>
+        <button type="button" id="notifMarkAll" class="text-xs text-teal-700 font-medium">Mark all read</button>
+      </div>
+      <div class="notif-panel-body">${items}</div>
+    </div>`:''}
+  </div>`;
+}
+
+/* ===== Business Analysis: losses, stock, sellers, workers, targets ===== */
+function analysisRangeDays(){
+  const n=Number(S.analysisDays||30);
+  return (n===7||n===14||n===30||n===90)?n:30;
+}
+function analysisOrdersInRange(b,days){
+  const from=new Date();from.setDate(from.getDate()-(days-1));
+  const fromS=localYMD(from);
+  return paidOrders(b).filter(function(o){
+    const d=String(o.date||o.at||'').slice(0,10);
+    return d>=fromS;
+  });
+}
+function buildBizAnalysis(b){
+  const days=analysisRangeDays();
+  const orders=analysisOrdersInRange(b,days);
+  const products=(b.products||[]).filter(function(p){return p&&p.active!==false});
+  const salesById={};
+  const revById={};
+  orders.forEach(function(o){
+    (o.items||[]).forEach(function(it){
+      const id=it.product_id||it.productId||it.id||it.name;
+      if(!id)return;
+      const q=Number(it.qty)||0;
+      const line=(Number(it.price)||0)*q;
+      salesById[id]=(salesById[id]||0)+q;
+      revById[id]=(revById[id]||0)+line;
+    });
+  });
+  // High / low sellers
+  const ranked=products.map(function(p){
+    const sold=salesById[p.id]||salesById[p.name]||0;
+    const rev=revById[p.id]||revById[p.name]||0;
+    return {p:p,sold:sold,rev:rev,stock:Number(p.stock)||0,reorder:Number(p.reorder||p.reorderLevel||5)||5};
+  }).sort(function(a,c){return c.sold-a.sold});
+  const withSales=ranked.filter(function(x){return x.sold>0});
+  const highSellers=withSales.slice(0,8);
+  const lowSellers=ranked.filter(function(x){return x.sold===0||x.sold<=1}).slice(0,12);
+  // Low stock + predicted stock-out
+  const lowStock=ranked.filter(function(x){return x.stock>0&&x.stock<=x.reorder}).sort(function(a,c){return a.stock-c.stock});
+  const outOfStock=ranked.filter(function(x){return x.stock<=0});
+  const dailyRate=function(sold){return sold/Math.max(days,1)};
+  const stockRisk=ranked.map(function(x){
+    const d=dailyRate(x.sold);
+    const daysLeft=d>0?Math.floor(x.stock/d):(x.stock>0?999:0);
+    return Object.assign({},x,{daily:d,daysLeft:daysLeft});
+  }).filter(function(x){return x.stock>0&&x.daysLeft<=14&&x.sold>0}).sort(function(a,c){return a.daysLeft-c.daysLeft});
+  // Losses: expenses, refunds, shrink (stock value vs sales COGS estimate)
+  const expAll=(b.expenses||[]).filter(function(e){
+    const d=String(e.date||e.at||'').slice(0,10);
+    const from=new Date();from.setDate(from.getDate()-(days-1));
+    return d>=localYMD(from)&&(e.type==='EXPENSE'||!e.type);
+  });
+  const expenseTotal=expAll.reduce(function(s,e){return s+Number(e.amount||0)},0);
+  const salesTotal=orders.reduce(function(s,o){return s+Number(o.total||0)},0);
+  const refunds=(b.orders||[]).filter(function(o){
+    const d=String(o.date||'').slice(0,10);
+    const from=new Date();from.setDate(from.getDate()-(days-1));
+    return (o.status==='REFUNDED'||o.refunded)&&d>=localYMD(from);
+  });
+  const refundTotal=refunds.reduce(function(s,o){return s+Number(o.total||0)},0);
+  // Estimated COGS if cost exists
+  let cogs=0;
+  orders.forEach(function(o){
+    (o.items||[]).forEach(function(it){
+      const prod=products.find(function(p){return p.id===it.product_id||p.id===it.productId||p.name===it.name});
+      const cost=prod?Number(prod.cost||prod.buyPrice||0):0;
+      cogs+=cost*(Number(it.qty)||0);
+    });
+  });
+  const gross=salesTotal-cogs;
+  const net=gross-expenseTotal-refundTotal;
+  const predictedLoss=net<0;
+  // Dead stock value (no sales, has stock)
+  const deadStock=ranked.filter(function(x){return x.sold===0&&x.stock>0});
+  const deadValue=deadStock.reduce(function(s,x){
+    const cost=Number(x.p.cost||x.p.buyPrice||x.p.price||0);
+    return s+cost*x.stock;
+  },0);
+  // Best worker
+  let bestWorker=null;
+  try{
+    const rows=(typeof wPerfRows==='function'?wPerfRows(b):[]).filter(function(r){return r.w&&r.w.id!=='owner'});
+    if(rows.length){
+      bestWorker=rows.slice().sort(function(a,c){return c.rev-a.rev})[0];
+    }
+  }catch(e){}
+  // Expected results / targets
+  const target=Number((b.targets&&b.targets.monthlySales)||b.salesTarget||0)||0;
+  const monthStart=today().slice(0,8)+'01';
+  const monthOrders=paidOrders(b).filter(function(o){return String(o.date||'').slice(0,10)>=monthStart});
+  const monthSales=monthOrders.reduce(function(s,o){return s+Number(o.total||0)},0);
+  const dayOfMonth=Number(today().slice(8,10))||1;
+  const daysInMonth=new Date(Number(today().slice(0,4)),Number(today().slice(5,7)),0).getDate();
+  const expectedPace=target>0?(target*(dayOfMonth/daysInMonth)):0;
+  const onTrack=target>0?monthSales>=expectedPace*0.95:null;
+  const projectedMonth=dayOfMonth>0?(monthSales/dayOfMonth)*daysInMonth:monthSales;
+  return {
+    days:days,salesTotal:salesTotal,expenseTotal:expenseTotal,refundTotal:refundTotal,cogs:cogs,gross:gross,net:net,
+    predictedLoss:predictedLoss,highSellers:highSellers,lowSellers:lowSellers,lowStock:lowStock,outOfStock:outOfStock,
+    stockRisk:stockRisk,deadStock:deadStock,deadValue:deadValue,bestWorker:bestWorker,
+    target:target,monthSales:monthSales,expectedPace:expectedPace,onTrack:onTrack,projectedMonth:projectedMonth,
+    orderCount:orders.length
+  };
+}
+function secAnalysis(b,a){
+  const A=buildBizAnalysis(b);
+  const dayOpts=[7,14,30,90].map(function(d){
+    return `<button type="button" data-analysis-days="${d}" class="px-3 py-1.5 rounded-lg text-xs border ${A.days===d?'text-white border-transparent':'bg-white'}" style="${A.days===d?'background:'+a:''}">${d}d</button>`;
+  }).join('');
+  const lossBox=A.predictedLoss
+    ?`<div class="rounded-2xl border border-red-200 bg-red-50 p-4"><p class="text-xs font-semibold text-red-800 uppercase">Predicted loss pressure</p>
+      <p class="text-2xl font-bold text-red-700 mt-1">${kes(A.net)}</p>
+      <p class="text-xs text-red-800 mt-2">Sales ${kes(A.salesTotal)} − stock cost ${kes(A.cogs)} − expenses ${kes(A.expenseTotal)} − refunds ${kes(A.refundTotal)}. Dead stock value ~${kes(A.deadValue)}.</p></div>`
+    :`<div class="rounded-2xl border border-emerald-200 bg-emerald-50 p-4"><p class="text-xs font-semibold text-emerald-800 uppercase">Healthy margin signal</p>
+      <p class="text-2xl font-bold text-emerald-700 mt-1">${kes(A.net)}</p>
+      <p class="text-xs text-emerald-900 mt-2">Net after estimated cost, expenses and refunds over ${A.days} days. Keep watching low movers and expenses.</p></div>`;
+  const trackBox=A.target>0
+    ?`<div class="rounded-2xl border p-4 ${A.onTrack?'border-emerald-200 bg-emerald-50':'border-amber-200 bg-amber-50'}">
+        <p class="text-xs font-semibold uppercase ${A.onTrack?'text-emerald-800':'text-amber-900'}">Monthly target</p>
+        <p class="text-lg font-bold mt-1">${kes(A.monthSales)} <span class="text-sm font-normal text-slate-500">/ ${kes(A.target)}</span></p>
+        <p class="text-xs mt-2 ${A.onTrack?'text-emerald-900':'text-amber-950'}">${A.onTrack?'On track vs expected pace':'Behind expected pace'} (${kes(A.expectedPace)} by today). Projected month-end ~${kes(A.projectedMonth)}.</p>
+        <div class="mt-2 h-2 rounded-full bg-white/80 overflow-hidden"><div style="width:${Math.min(100,Math.round(A.target?A.monthSales/A.target*100:0))}%;background:${a};height:100%"></div></div>
+      </div>`
+    :`<div class="rounded-2xl border p-4 bg-slate-50">
+        <p class="text-xs font-semibold text-slate-600 uppercase">Monthly target</p>
+        <p class="text-sm text-slate-600 mt-1">Set a sales target below to track if you are meeting expected results.</p>
+        <form id="analysisTargetForm" class="mt-3 flex gap-2">
+          <input name="target" type="number" min="0" step="1" placeholder="e.g. 500000" class="flex-1 border rounded-xl px-3 py-2 text-sm"/>
+          <button class="px-3 py-2 rounded-xl text-white text-sm font-semibold" style="background:${a}">Save</button>
+        </form>
+      </div>`;
+  const best=A.bestWorker
+    ?`<div class="rounded-2xl border p-4 bg-white">
+        <p class="text-xs font-semibold text-slate-500 uppercase">Best worker</p>
+        <p class="text-lg font-bold mt-1">${esc(A.bestWorker.name||'—')}</p>
+        <p class="text-sm text-slate-600">${kes(A.bestWorker.rev||0)} sales · ${A.bestWorker.count||0} tickets · ${Number(A.bestWorker.hrs||0).toFixed(1)}h on shift</p>
+      </div>`
+    :`<div class="rounded-2xl border p-4 bg-white"><p class="text-xs font-semibold text-slate-500 uppercase">Best worker</p><p class="text-sm text-slate-500 mt-2">Not enough worker sales yet.</p></div>`;
+  const rowProd=function(list,empty){
+    if(!list.length)return `<p class="text-sm text-slate-400 py-2">${empty}</p>`;
+    return `<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-xs text-slate-500 text-left border-b"><th class="py-2">Item</th><th class="py-2 text-right">Sold</th><th class="py-2 text-right">Stock</th><th class="py-2 text-right">Revenue</th></tr></thead><tbody>
+      ${list.map(function(x){return `<tr class="border-t"><td class="py-2 pr-2">${esc(x.p.name||'Item')}</td><td class="py-2 text-right">${x.sold}</td><td class="py-2 text-right">${x.stock}</td><td class="py-2 text-right">${kes(x.rev)}</td></tr>`}).join('')}
+    </tbody></table></div>`;
+  };
+  return `<div class="space-y-4 max-w-5xl">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 class="text-lg font-bold">Business analysis</h2>
+        <p class="text-xs text-slate-500">Predictions from your sales, stock, expenses and workers — last ${A.days} days · ${A.orderCount} paid sale(s)</p>
+      </div>
+      <div class="flex flex-wrap gap-1">${dayOpts}</div>
+    </div>
+    <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="rounded-2xl border p-4 bg-white"><p class="text-xs text-slate-500">Sales</p><p class="text-xl font-bold">${kes(A.salesTotal)}</p></div>
+      <div class="rounded-2xl border p-4 bg-white"><p class="text-xs text-slate-500">Expenses</p><p class="text-xl font-bold">${kes(A.expenseTotal)}</p></div>
+      <div class="rounded-2xl border p-4 bg-white"><p class="text-xs text-slate-500">Refunds</p><p class="text-xl font-bold">${kes(A.refundTotal)}</p></div>
+      <div class="rounded-2xl border p-4 bg-white"><p class="text-xs text-slate-500">Est. net</p><p class="text-xl font-bold ${A.net<0?'text-red-600':'text-emerald-700'}">${kes(A.net)}</p></div>
+    </div>
+    <div class="grid lg:grid-cols-3 gap-3">${lossBox}${trackBox}${best}</div>
+    <div class="grid lg:grid-cols-2 gap-4">
+      <div class="bg-white rounded-2xl border p-4">
+        <h3 class="font-semibold mb-1">High selling items</h3>
+        <p class="text-xs text-slate-500 mb-2">Top movers by units sold</p>
+        ${rowProd(A.highSellers,'No sales in this period')}
+      </div>
+      <div class="bg-white rounded-2xl border p-4">
+        <h3 class="font-semibold mb-1">Low selling / idle items</h3>
+        <p class="text-xs text-slate-500 mb-2">Slow or zero sales — review price, placement or drop</p>
+        ${rowProd(A.lowSellers,'Everything is moving')}
+      </div>
+      <div class="bg-white rounded-2xl border p-4">
+        <h3 class="font-semibold mb-1">Low stock</h3>
+        <p class="text-xs text-slate-500 mb-2">At or below reorder level</p>
+        ${rowProd(A.lowStock,'No low-stock alerts')}
+      </div>
+      <div class="bg-white rounded-2xl border p-4">
+        <h3 class="font-semibold mb-1">Predicted stock-outs</h3>
+        <p class="text-xs text-slate-500 mb-2">Based on recent sell-through (≤14 days left)</p>
+        ${A.stockRisk.length?`<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-xs text-slate-500 text-left border-b"><th class="py-2">Item</th><th class="py-2 text-right">Days left</th><th class="py-2 text-right">Stock</th></tr></thead><tbody>
+          ${A.stockRisk.slice(0,12).map(function(x){return `<tr class="border-t"><td class="py-2">${esc(x.p.name)}</td><td class="py-2 text-right font-semibold ${x.daysLeft<=3?'text-red-600':''}">${x.daysLeft}</td><td class="py-2 text-right">${x.stock}</td></tr>`}).join('')}
+        </tbody></table></div>`:'<p class="text-sm text-slate-400 py-2">No near-term stock-out risk from current velocity</p>'}
+        ${A.outOfStock.length?`<p class="text-xs text-red-700 mt-2">${A.outOfStock.length} item(s) already at zero stock</p>`:''}
+      </div>
+    </div>
+    <div class="bg-white rounded-2xl border p-4">
+      <h3 class="font-semibold mb-1">What to do next</h3>
+      <ul class="text-sm text-slate-700 list-disc pl-5 space-y-1">
+        ${A.predictedLoss?'<li>Cut discretionary expenses or raise margin on top sellers — net is negative for this window.</li>':''}
+        ${A.lowStock.length?'<li>Reorder: '+A.lowStock.slice(0,5).map(function(x){return esc(x.p.name)}).join(', ')+'.</li>':''}
+        ${A.deadStock.length?'<li>Promote or clear '+A.deadStock.length+' idle stock item(s) (~'+kes(A.deadValue)+' tied up).</li>':''}
+        ${A.target>0&&A.onTrack===false?'<li>Sales are behind the expected monthly pace — push high sellers and worker shifts.</li>':''}
+        ${A.bestWorker?'<li>Lean on '+esc(A.bestWorker.name)+' for peak hours; review others under Worker performance.</li>':''}
+        ${!A.orderCount?'<li>Record POS sales so analysis can learn your patterns.</li>':''}
+      </ul>
+    </div>
+  </div>`;
 }
 
 function secDash(b,a){
@@ -4932,19 +5337,20 @@ function secShop(b,a){
       </div></div>`}).join('');
   const payOpts=PAY_METHODS.map(m=>`<button type="button" data-pay="${m}" class="pay-opt ${S.payMethod===m?'on':''}">${m}</button>`).join('');
   const shiftOpen=currentShift(b);
+  const openShiftCount=openShifts(b).length;
   const shiftWarn=(!shiftOpen&&b.requireShiftForSale)?`<div class="bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl p-2 mb-2">Open a cashier shift before selling (Workers → Shifts or Shifts menu).</div>`:'';
   const disc=Number(S.cartDiscount||0);
   const sub=cartSubtotal();
   const tot=cartTotal();
 
   return `<div class="mb-3 flex flex-wrap gap-2">${catTabs}</div>
-  <div class="lg:grid lg:grid-cols-3 gap-6">
-  <div class="lg:col-span-2">
+  <div class="pos-layout lg:grid lg:grid-cols-3 gap-6 w-full">
+  <div class="lg:col-span-2 min-w-0">
     <input id="shopSearch" type="search" placeholder="Search by name or barcode…" value="${esc(S.search)}" class="w-full border rounded-xl px-4 py-2.5 mb-3 bg-white"/>
     <div class="flex flex-wrap gap-2 mb-4">${chips}</div>
-    <div class="grid grid-cols-2 gap-3">${cards}</div>
+    <div class="pos-product-grid grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">${cards}</div>
   </div>
-  <div class="bg-white rounded-2xl border p-4 h-fit sticky top-20">
+  <div class="pos-cart-panel bg-white rounded-2xl border p-4 h-fit sticky top-20">
     <h3 class="font-bold text-lg mb-2">Cart ${cartCount()?`(${cartCount()})`:''}</h3>
     ${cartRows}
     ${cart.length?`<div class="mt-3 pt-3 border-t space-y-3">
@@ -6459,11 +6865,21 @@ document.addEventListener('click',function(ev){
   if(t.hasAttribute('data-shift-start')){
     const wid=t.getAttribute('data-shift-start');
     const w=wid==='owner'?{id:'owner',firstName:'Owner'}:(b.workers||[]).find(function(x){return x.id===wid});if(!w)return;
-    if(wOpenShift(b,w)){toast('Shift already started');return}
-    const inp=document.querySelector('[data-shift-float="'+wid+'"]');
+    if(wOpenShift(b,w)){toast('This worker already has an open shift');return}
+    const dev=shiftDeviceId();
     if(!b.shifts)b.shifts=[];
-    b.shifts.push({id:uid(),status:'open',startedAt:new Date().toISOString(),openedBy:wFull(w),workerId:wid,openingFloat:inp?(Number(inp.value)||0):0});
-    saveBiz(b);pushAudit('shift_open',wFull(w));toast('Shift started: '+wFull(w));render();return;
+    // One active worker per device: close any other open shift on THIS device only
+    (b.shifts||[]).forEach(function(s){
+      if(s.status==='open'&&s.deviceId===dev&&s.workerId!==wid){
+        s.status='closed';s.endedAt=new Date().toISOString();s.closedReason='device_switch';
+        try{s.summary=wShiftStats(b,s)}catch(e){}
+      }
+    });
+    const inp=document.querySelector('[data-shift-float="'+wid+'"]');
+    b.shifts.push({id:uid(),status:'open',startedAt:new Date().toISOString(),openedBy:wFull(w),workerId:wid,openingFloat:inp?(Number(inp.value)||0):0,deviceId:dev});
+    saveBiz(b);pushAudit('shift_open',wFull(w)+' · device '+dev.slice(0,8));
+    toast('Shift started: '+wFull(w)+' (other workers can work on other devices)');
+    render();return;
   }
   if(t.hasAttribute('data-shift-stop')){
     const s=(b.shifts||[]).find(function(x){return x.id===t.getAttribute('data-shift-stop')});if(!s||s.status!=='open')return;
@@ -6704,10 +7120,12 @@ function secTeam(b,a){
     <div class="bg-white rounded-2xl border p-4">
       <h3 class="font-semibold">Workers</h3>
       ${workerUsageHtml(b)}
-      <p class="text-xs text-slate-500 mb-3">Add workers with their own login, start / stop their shifts, then set what each can open under <b>Permissions</b>, check <b>Performance</b> and plan the <b>Schedule</b>.</p>
+      <p class="text-xs text-slate-500 mb-3">Add workers with their own login, start / stop their shifts, then set what each can open under <b>Permissions</b>, check <b>Performance</b> and plan the <b>Schedule</b>. <b>Several workers can be on shift at once on different devices</b>; one device only keeps one active shift.</p>
+      <p class="text-xs text-slate-600 mb-2 p-3 rounded-xl bg-emerald-50 border border-emerald-100">After a worker logs in with their password, sales complete <b>without asking for the password again</b>. Use <b>Unlock</b> if a worker was locked; use <b>Reset password</b> if they forgot it.</p>
+      <div class="mb-2"><button type="button" id="unlockAllWorkers" class="text-xs border px-3 py-1.5 rounded-lg text-emerald-800 font-medium">Unlock all workers</button></div>
       <label class="flex items-center gap-2 text-sm mb-2 p-3 rounded-xl bg-slate-50 border">
         <input type="checkbox" id="requireWorkerSalePw" ${b.requireWorkerSalePassword?'checked':''}/>
-        Require worker password on every POS sale
+        Require password on every sale (not recommended — leave off so login is enough)
       </label>
       <label class="flex items-center gap-2 text-sm mb-4 p-3 rounded-xl bg-slate-50 border">
         <input type="checkbox" id="requireShiftForSale" ${b.requireShiftForSale?'checked':''}/>
@@ -6724,11 +7142,14 @@ function secTeam(b,a){
             <div>
               <b>${esc(wFull(w))}</b>
               <span class="text-xs text-slate-500"> · @${esc(w.username||'-')} · ${esc(w.role||'cashier')}${w.phone?' · '+esc(w.phone):''}</span>
-              ${w.suspended?'<span class="ml-1 text-[11px] px-2 py-0.5 rounded-full bg-red-100 text-red-700">Suspended</span>':(sh?'<span class="ml-1 text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">On shift since '+esc(wHM(sh.startedAt))+'</span>':'<span class="ml-1 text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">Off shift</span>')}
+              ${w.suspended?'<span class="ml-1 text-[11px] px-2 py-0.5 rounded-full bg-red-100 text-red-700">Suspended</span>':''}${(w.saleLocked||w.pinLocked)?'<span class="ml-1 text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">Sales locked</span>':''}${!w.suspended?(sh?'<span class="ml-1 text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">On shift since '+esc(wHM(sh.startedAt))+'</span>':'<span class="ml-1 text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">Off shift</span>'):''}
               <p class="text-xs text-slate-500 mt-1">${n} menu${n===1?'':'s'} allowed · Sales: ${sales.length} · ${kes(total)}</p>
             </div>
             <div class="flex flex-wrap gap-2 items-start">
               ${w.suspended?'':(sh?`<button type="button" data-shift-stop="${sh.id}" class="text-xs border px-2 py-1 rounded-lg">Stop shift</button>`:`<button type="button" data-shift-start="${w.id}" class="text-xs text-white px-2 py-1 rounded-lg" style="background:${a}">Start shift</button>`)}
+              ${(w.saleLocked||w.pinLocked)?`<button type="button" data-wunlock="${w.id}" class="text-xs px-2 py-1 rounded-lg text-white bg-amber-600">Unlock sales</button>`:''}
+              <button type="button" data-wunlock="${w.id}" class="text-xs border px-2 py-1 rounded-lg text-emerald-700">Unlock</button>
+              <button type="button" data-wresetpw="${w.id}" class="text-xs border px-2 py-1 rounded-lg">Reset password</button>
               <button type="button" data-wedit="${w.id}" class="text-xs border px-2 py-1 rounded-lg">Edit</button>
               <button type="button" data-wsuspend="${w.id}" class="text-xs border px-2 py-1 rounded-lg">${w.suspended?'Reactivate':'Suspend'}</button>
               <button type="button" data-del-worker="${idx}" class="text-xs text-red-600 px-1">Remove</button>
@@ -7060,12 +7481,26 @@ function secSettings(b,a){
 
   <div class="bg-white rounded-2xl border p-6">
     <h3 class="font-semibold mb-1">Support</h3>
-    <p class="text-xs text-slate-500 mb-3">Send a ticket to BusinessHub platform support.</p>
+    <p class="text-xs text-slate-500 mb-3">Send a ticket to platform support. Admin replies appear here and under the <b>🔔 bell</b> (top right).</p>
     <form id="supportForm" class="space-y-2 text-sm">
       <input name="subject" required placeholder="Subject" class="w-full border rounded-xl px-3 py-2"/>
       <textarea name="body" required rows="3" placeholder="Describe the issue" class="w-full border rounded-xl px-3 py-2"></textarea>
       <button class="w-full py-2.5 rounded-xl text-white font-semibold" style="background:${a}">Submit ticket</button>
     </form>
+    <div class="mt-4 space-y-3" id="myTicketsList">${(function(){
+      const d=db();
+      const me=(d.users||[]).find(function(u){return u.id===d.session});
+      const myId=me&&me.id;
+      const tickets=(d.supportTickets||[]).filter(function(t){return !myId||t.userId===myId||t.ownerId===myId||t.email===(me&&me.email)}).slice().reverse();
+      if(!tickets.length)return '<p class="text-xs text-slate-400">No tickets yet.</p>';
+      return tickets.map(function(t){
+        const open=S.openTicketId===t.id;
+        const msgs=(t.messages||[]).map(function(m){
+          return '<div class="rounded-lg px-2 py-1.5 text-xs '+(m.admin?'bg-teal-50 border border-teal-100':'bg-slate-50')+'"><b>'+(m.admin?'Support':'You')+'</b> · '+esc(String(m.at||'').replace('T',' ').slice(0,16))+'<div class="mt-0.5 text-slate-700">'+esc(m.body||'')+'</div></div>';
+        }).join('');
+        return '<div class="border rounded-xl p-3 text-sm '+(t.clientUnread?'ring-2 ring-teal-400':'')+'" id="ticket-'+esc(t.id)+'"><div class="flex justify-between gap-2"><div><b>'+esc(t.subject||'Ticket')+'</b> <span class="text-xs text-slate-500">'+esc(t.status||'open')+'</span></div><button type="button" class="text-xs text-teal-700" data-open-ticket="'+esc(t.id)+'">'+(open?'Hide':'View')+'</button></div>'+(open?('<div class="mt-2 space-y-1 max-h-48 overflow-y-auto">'+msgs+'</div>'):(t.clientUnread?'<p class="text-xs text-teal-700 mt-1">New reply — open to read</p>':''))+'</div>';
+      }).join('');
+    })()}</div>
   </div>
   <div class="bg-white rounded-2xl border p-6">
     <h3 class="font-semibold mb-1">Automatic backup</h3>
@@ -7943,21 +8378,63 @@ function bind(){
     if(!found||!bizFound){err.textContent='Worker username not found for this owner';err.classList.remove('hidden');return}
     if(String(found.password||'')!==password){err.textContent='Incorrect worker password';err.classList.remove('hidden');return}
     if(found.suspended){err.textContent='This worker account is suspended. Ask the owner to reactivate it.';err.classList.remove('hidden');return}
+    // Successful login clears any previous sale lock — password already verified here
+    unlockWorkerRecord(found);
     // Clear owner session if any
     d.session=null;d.currentBizId=bizFound.id;save(d);
-    setWorkerSession({workerId:found.id,businessId:bizFound.id,ownerId:owner.id,name:found.name,username:found.username});
+    try{ saveBiz(bizFound); }catch(e){}
+    setWorkerSession({workerId:found.id,businessId:bizFound.id,ownerId:owner.id,name:found.name||found.firstName,username:found.username});
     S.view='worker';S.appView='dashboard';
-    toast('Welcome, '+found.name);
+    toast('Welcome, '+(found.name||found.firstName||found.username)+' — sales unlocked');
     render();
   };
   const shopModeSelect=document.getElementById('shopModeSelect');
   if(shopModeSelect)shopModeSelect.onchange=()=>{
     const b=biz();if(!b)return;
     b.shopMode=shopModeSelect.value;
-    if(b.shopMode==='team'&&b.requireWorkerSalePassword==null)b.requireWorkerSalePassword=true;
+    if(b.shopMode==='team'&&b.requireWorkerSalePassword==null)b.requireWorkerSalePassword=false;
     saveBiz(b);toast(b.shopMode==='team'?'Team mode — add workers under Workers':'Solo mode — full owner menu');
   };
-  const requireWorkerSalePw=document.getElementById('requireWorkerSalePw');
+  
+  document.querySelectorAll('[data-wunlock]').forEach(function(btn){
+    btn.onclick=function(){
+      const b=biz();if(!b)return;
+      const id=btn.getAttribute('data-wunlock');
+      const w=(b.workers||[]).find(function(x){return x.id===id});
+      if(!w)return;
+      unlockWorkerRecord(w);
+      saveBiz(b);
+      try{pushAudit&&pushAudit('worker_unlocked',w.username||w.name||id,{pub:'sales unlocked'})}catch(e){}
+      toast((w.firstName||w.name||'Worker')+' unlocked — can sell again');
+      render();
+    };
+  });
+  document.querySelectorAll('[data-wresetpw]').forEach(function(btn){
+    btn.onclick=function(){
+      const b=biz();if(!b)return;
+      const id=btn.getAttribute('data-wresetpw');
+      const w=(b.workers||[]).find(function(x){return x.id===id});
+      if(!w)return;
+      const np=prompt('New password for '+(w.firstName||w.name||w.username)+' (min 4 characters):','');
+      if(np==null)return;
+      if(String(np).length<4){alert('Password too short');return}
+      w.password=String(np);
+      unlockWorkerRecord(w);
+      saveBiz(b);
+      try{pushAudit&&pushAudit('worker_password_reset',w.username||w.name||id,{pub:'password reset'})}catch(e){}
+      toast('Password updated for '+(w.firstName||w.name||w.username));
+      render();
+    };
+  });
+  const unlockAllWorkers=document.getElementById('unlockAllWorkers');
+  if(unlockAllWorkers)unlockAllWorkers.onclick=function(){
+    const b=biz();if(!b)return;
+    (b.workers||[]).forEach(unlockWorkerRecord);
+    saveBiz(b);
+    toast('All workers unlocked');
+    render();
+  };
+const requireWorkerSalePw=document.getElementById('requireWorkerSalePw');
   if(requireWorkerSalePw)requireWorkerSalePw.onchange=()=>{
     const b=biz();if(!b)return;
     b.requireWorkerSalePassword=!!requireWorkerSalePw.checked;
@@ -9525,12 +10002,25 @@ render();
     const i=Number(btn.getAttribute('data-del-worker'));
     b.workers.splice(i,1);saveBiz(b);render();
   });
+  
+  document.querySelectorAll('[data-open-ticket]').forEach(function(btn){
+    btn.onclick=function(){
+      const id=btn.getAttribute('data-open-ticket');
+      S.openTicketId=(S.openTicketId===id)?null:id;
+      // mark related notifs read
+      const ids=clientNotifs().filter(function(n){return n.ticketId===id}).map(function(n){return n.id});
+      if(ids.length)markNotifsRead(ids,false);
+      render();
+    };
+  });
+
   const supportForm=document.getElementById('supportForm');
   if(supportForm)supportForm.onsubmit=e=>{
     e.preventDefault();const fd=new FormData(supportForm);
     if(SERVER_MODE){
       api('/api/support/tickets',{method:'POST',body:{subject:fd.get('subject'),body:fd.get('body'),businessId:(biz()||{}).id}}).then(function(){
         toast('Support ticket submitted');supportForm.reset();
+        try{refreshClientNotifications().then(function(){render()})}catch(e){}
       }).catch(function(err){alert(err.message||err)});
       return;
     }
@@ -10341,6 +10831,60 @@ const platformForm=document.getElementById('platformForm');
       try{adminEnrichClients.disabled=false;adminEnrichClients.textContent='Refresh client details'}catch(e){}
     });
   };
+
+  
+  const notifBellBtn=document.getElementById('notifBellBtn');
+  if(notifBellBtn)notifBellBtn.onclick=function(ev){
+    ev.stopPropagation();
+    S.notifOpen=!S.notifOpen;
+    render();
+  };
+  const notifMarkAll=document.getElementById('notifMarkAll');
+  if(notifMarkAll)notifMarkAll.onclick=function(ev){
+    ev.stopPropagation();
+    markNotifsRead([],true);
+    S.notifOpen=true;
+    toast('All notifications marked read');
+    render();
+  };
+  document.querySelectorAll('[data-notif-id]').forEach(function(btn){
+    btn.onclick=function(ev){
+      ev.stopPropagation();
+      const id=btn.getAttribute('data-notif-id');
+      const tid=btn.getAttribute('data-ticket-id');
+      markNotifsRead([id],false);
+      S.notifOpen=false;
+      if(tid){
+        S.appView='help';
+        S.openTicketId=tid;
+      }
+      render();
+    };
+  });
+  // Close panel on outside click once
+  if(S.notifOpen){
+    setTimeout(function(){
+      const closer=function(e){
+        const p=document.getElementById('notifPanel');
+        const b=document.getElementById('notifBellBtn');
+        if(p&&!p.contains(e.target)&&b&&!b.contains(e.target)){S.notifOpen=false;document.removeEventListener('click',closer);render();}
+      };
+      document.addEventListener('click',closer);
+    },0);
+  }
+document.querySelectorAll('[data-analysis-days]').forEach(function(btn){
+    btn.onclick=function(){S.analysisDays=Number(btn.getAttribute('data-analysis-days'))||30;render();};
+  });
+  const analysisTargetForm=document.getElementById('analysisTargetForm');
+  if(analysisTargetForm)analysisTargetForm.onsubmit=function(e){
+    e.preventDefault();
+    const b=biz();if(!b)return;
+    const v=Number(new FormData(analysisTargetForm).get('target'))||0;
+    if(!b.targets)b.targets={};
+    b.targets.monthlySales=v;
+    b.salesTarget=v;
+    saveBiz(b);toast('Monthly sales target saved');render();
+  };
 document.querySelectorAll('[data-ad-goto]').forEach(b=>b.onclick=()=>{S.adminTab=b.dataset.adGoto;render()});
   const cSearch=document.getElementById('clientSearch');
   if(cSearch)cSearch.oninput=()=>{const q=cSearch.value.toLowerCase().trim();document.querySelectorAll('[data-q]').forEach(r=>{r.style.display=(!q||r.dataset.q.indexOf(q)>=0)?'':'none'})};
@@ -10742,6 +11286,7 @@ render(); // show Home immediately
 document.addEventListener('visibilitychange',function(){
   if(document.visibilityState==='visible'&&typeof navigator!=='undefined'&&navigator.onLine&&API_TOKEN&&SERVER_MODE){
     try{ fullServerSync({quiet:true}); }catch(e){}
+    try{ refreshClientNotifications().then(function(){try{render()}catch(e){}}); }catch(e){}
   }
 });
 
