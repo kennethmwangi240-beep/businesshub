@@ -738,6 +738,35 @@ html[data-theme="dark"] [style*="--tile"],html[data-theme="dark"] .stat-tile{col
 .notif-title{font-size:13px;font-weight:600;color:#0f172a}
 .notif-body{font-size:12px;color:#475569;margin-top:2px;line-height:1.35}
 .notif-meta{font-size:10px;color:#94a3b8;margin-top:4px}
+
+/* Shop focus: hide owner sidebar, full-width POS, cart pinned right */
+.layout.shop-focus .sidebar{display:none!important;visibility:hidden!important;pointer-events:none!important}
+.layout.shop-focus .main-wrap{
+  margin-left:0!important;width:100%!important;max-width:100%!important;
+  left:0!important;
+}
+.layout.shop-focus .pos-layout{
+  display:grid!important;
+  grid-template-columns:minmax(0,1fr) minmax(300px,380px)!important;
+  gap:1rem!important;
+  align-items:start!important;
+  width:100%!important;
+}
+.layout.shop-focus .pos-cart-panel{
+  order:2!important;
+  grid-column:2!important;
+  position:sticky!important;
+  top:4.5rem!important;
+  max-height:calc(100vh - 5rem);
+  overflow-y:auto;
+}
+.layout.shop-focus .pos-products-col{order:1!important;grid-column:1!important;min-width:0!important}
+@media (max-width:900px){
+  .layout.shop-focus .pos-layout{
+    grid-template-columns:1fr!important;
+  }
+  .layout.shop-focus .pos-cart-panel{grid-column:1!important;order:2!important;position:relative!important;top:0!important;max-height:none}
+}
 </style>
 </head>
 <body>
@@ -2094,8 +2123,11 @@ async function syncPushBiz(b){
           const idx=(d.businesses||[]).findIndex(x=>x.id===res.business.id);
           if(idx>=0){
             const keepCart=d.businesses[idx].cart;
-            d.businesses[idx]=Object.assign({}, d.businesses[idx], res.business, {cart:keepCart});
+            const localProds=d.businesses[idx].products;
+            const mergedProds=mergeProductLists(localProds, res.business.products);
+            d.businesses[idx]=Object.assign({}, d.businesses[idx], res.business, {cart:keepCart, products:mergedProds});
             save(d);
+            clearBizDirty(res.business.id);
             const open=((res.business.cotmConflicts)||[]).filter(c=>c&&c.status==='open');
             if(open.length){
               try{toast('⚠ '+open.length+' sync conflict(s) need review (Settings → Sync conflicts)')}catch(e){}
@@ -2211,14 +2243,32 @@ function sellFactor(p, sellUnit){
   const packQ=productPackQty(p);
   const packU=productPackUnit(p);
   const sellU=unitMeta(sellUnit||priceUnit).id;
-  if(sellU===priceUnit)return {factor:1,ok:true};
-  if(packQ>0&&packQ!==1||packU!==priceUnit){
-    if(unitsCompatible(sellU,packU)&&!unitsCompatible(packU,priceUnit)){
-      return {factor:unitToBase(sellU)/(packQ*unitToBase(packU)),ok:true};
-    }
+  // Partial pack content: stock is whole packs (1.23 = 1 full + 0.23×packQty content units).
+  // Even if the product "unit" was set to kg/m (same as packUnit), treat fractional stock as packs.
+  if(packQ>1&&unitsCompatible(sellU,packU)){
+    const f=unitToBase(sellU)/(packQ*unitToBase(packU));
+    return {factor:f>0?f:1,ok:true};
   }
-  if(unitsCompatible(sellU,priceUnit))return {factor:unitToBase(sellU)/unitToBase(priceUnit),ok:true};
+  // Selling one whole stock unit (bag/pc/roll) when not in pack-content family
+  if(sellU===priceUnit)return {factor:1,ok:true};
+  // Same family as stock unit (e.g. stock in kg, sell in g)
+  if(unitsCompatible(sellU,priceUnit)){
+    return {factor:unitToBase(sellU)/unitToBase(priceUnit),ok:true};
+  }
   return {factor:1,ok:false};
+}
+/** How many sellUnits can still be sold from current stock */
+function stockAvailableIn(p, sellUnit){
+  const st=Number(p&&p.stock)||0;
+  const sf=sellFactor(p,sellUnit||productPriceUnit(p));
+  const f=Number(sf.factor)||1;
+  if(f<=0)return 0;
+  return Math.round((st/f)*10000)/10000;
+}
+function hasEnoughStock(p, sellUnit, qty){
+  const need=stockNeeded(p,sellUnit,qty);
+  const st=Number(p&&p.stock)||0;
+  return need<=st+1e-9;
 }
 function calcCartPricing(p, sellUnit, qty){
   p=p||{};
@@ -2248,19 +2298,39 @@ function sellUnitOptions(p){
   return out.length?out:UNIT_OPTIONS.filter(u=>u.id===base);
 }
 function fmtStock(n){return String(Math.round((Number(n)||0)*100)/100)}
-/** Human stock label. Stock is kept as a number of whole items (19.95 rolls); for packs holding more than one
-    smaller unit it is shown as full packs + the one opened pack, e.g. "19 full + 1 open (95 m)". */
+/** Stock is stored as whole packs (e.g. 1.23 bags of 100 kg). Show humans: "1 + 23 kg". */
 function stockLabel(p,short){
   p=p||{};
   const st=Math.round((Number(p.stock)||0)*10000)/10000;
+  if(st<=0)return '0';
   const q=productPackQty(p),u=productPackUnit(p);
-  if(!(q>1)||Math.abs(st-Math.round(st))<1e-9)return fmtStock(st);
-  let whole=Math.floor(st+1e-9);
-  let rem=Math.round((st-whole)*q*100)/100;
-  if(rem>=q){whole+=1;rem=0}
-  if(rem<=0)return String(whole);
-  const us=unitSuffix(u);
-  return short?(whole+' full + '+rem+us):(whole+' full + 1 open ('+rem+' '+us+')');
+  const base=productPriceUnit(p);
+  const packUs=unitSuffix(u);
+  const baseUs=unitSuffix(base);
+  // Pack with content units (bag of 100 kg, roll of 100 m, etc.)
+  if(q>1){
+    let whole=Math.floor(st+1e-9);
+    let rem=Math.round((st-whole)*q*1000)/1000;
+    if(rem>=q-1e-9){whole+=1;rem=0}
+    if(rem<=1e-9){
+      return short?(String(whole)+(baseUs&&baseUs!==packUs?' '+baseUs:'')): (String(whole)+' full'+(base!==u?' '+baseUs:''));
+    }
+    // "1 + 23 kg" / "1 full + 23 kg left"
+    if(short)return whole+' + '+fmtStock(rem)+' '+packUs;
+    return whole+' full + '+fmtStock(rem)+' '+packUs+' left';
+  }
+  return fmtStock(st)+(baseUs?' '+baseUs:'');
+}
+function stockLabelHtml(p){
+  const full=stockLabel(p,false);
+  const short=stockLabel(p,true);
+  const st=fmtStock(p&&p.stock);
+  const q=productPackQty(p);
+  if(q>1&&full!==st&&full!==short){
+    return `<span class="font-semibold">${esc(short)}</span><span class="block text-[10px] text-slate-500 font-normal">${esc(full)}</span>`;
+  }
+  if(q>1)return `<span class="font-semibold">${esc(short)}</span>`;
+  return `<span class="font-semibold">${esc(full)}</span>`;
 }
 function cartLineFromProduct(p, sellUnit, qty){
   const sell=sellUnit||productPriceUnit(p);
@@ -2593,6 +2663,45 @@ function biz(){
   return d.businesses.find(b=>b.id===d.currentBizId)||null;
 }
 function setBiz(id){const d=db();d.currentBizId=id;save(d)}
+function dirtyBizIds(){
+  try{return JSON.parse(localStorage.getItem('bh_dirty_biz')||'[]')||[]}catch(e){return []}
+}
+function markBizDirty(id){
+  if(!id)return;
+  try{
+    const a=dirtyBizIds().filter(function(x){return x!==id});
+    a.push(id);
+    localStorage.setItem('bh_dirty_biz',JSON.stringify(a.slice(-50)));
+  }catch(e){}
+}
+function clearBizDirty(id){
+  try{
+    localStorage.setItem('bh_dirty_biz',JSON.stringify(dirtyBizIds().filter(function(x){return x!==id})));
+  }catch(e){}
+}
+/** Prefer product rows with newer updatedAt so offline catalog edits survive sync. */
+function mergeProductLists(localList, remoteList){
+  const map={};
+  (remoteList||[]).forEach(function(p){ if(p&&p.id) map[p.id]=p; });
+  (localList||[]).forEach(function(p){
+    if(!p||!p.id)return;
+    const r=map[p.id];
+    if(!r){ map[p.id]=p; return; }
+    const lt=Date.parse(p.updatedAt||'')||0;
+    const rt=Date.parse(r.updatedAt||'')||0;
+    if(lt>rt) map[p.id]=Object.assign({},r,p);
+    else if(rt>lt) map[p.id]=Object.assign({},p,r);
+    else {
+      // same timestamp: keep non-empty catalog fields from both, local stock if marked dirty
+      map[p.id]=Object.assign({},r,p,{
+        price:p.price!=null?p.price:r.price,
+        stock:p.stock!=null?p.stock:r.stock,
+        name:p.name||r.name
+      });
+    }
+  });
+  return Object.keys(map).map(function(k){return map[k]});
+}
 function saveBiz(b){
   if(!b)return;
   b.updatedAt = new Date().toISOString();
@@ -2608,7 +2717,40 @@ function saveBiz(b){
     d.businesses[i]=b;
   }else d.businesses.push(b);
   save(d);
-  if(typeof SERVER_MODE!=='undefined'&&SERVER_MODE)syncPushBiz(b);
+  markBizDirty(b.id);
+  const online=(typeof navigator==='undefined'||navigator.onLine!==false);
+  if(typeof SERVER_MODE!=='undefined'&&SERVER_MODE&&online&&API_TOKEN){
+    Promise.resolve(syncPushBiz(b)).then(function(){ clearBizDirty(b.id); }).catch(function(){ markBizDirty(b.id); });
+  }
+  // Shop always reads from biz() — notify open POS to refresh product cards
+  try{
+    if(S&&S.appView==='shop'&&typeof render==='function'){
+      // soft: only if not mid-typing in a modal
+      const ae=document.activeElement;
+      const typing=ae&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)&&ae.closest&&ae.closest('.pos-cart-panel,.modal,#modal');
+      if(!typing){ /* shop uses live biz() on next render; force product grid refresh */
+        if(S._shopLive!==false){ S._shopNeedRefresh=true; }
+      }
+    }
+  }catch(e){}
+}
+async function flushDirtyBusinesses(){
+  if(typeof navigator!=='undefined'&&navigator.onLine===false)return {ok:false};
+  if(!SERVER_MODE||!API_TOKEN)return {ok:false};
+  const ids=dirtyBizIds();
+  const d=db();
+  let n=0;
+  for(let i=0;i<ids.length;i++){
+    const b=(d.businesses||[]).find(function(x){return x.id===ids[i]});
+    if(!b){clearBizDirty(ids[i]);continue}
+    try{
+      await syncPushBiz(b);
+      clearBizDirty(b.id);
+      n++;
+    }catch(e){console.warn('flush dirty',b.id,e)}
+  }
+  try{ await _pushQueue; }catch(e){}
+  return {ok:true,n:n};
 }
 
 function productsFromCategories(catKeys){
@@ -4741,12 +4883,14 @@ function viewApp(){
     else main=secDash(b,accent);
   }catch(e){main=`<div class="p-4 text-red-600">${esc(String(e))}</div>`;console.error(e)}
   const titles={dashboard:'Dashboard',wallet:'Wallet & trends',analysis:'Business analysis',shop:'Shop (POS)',stock:'Stock',products:'Products',purchases:'Purchases',customers:'Customers',quotations:'Quotations',invoices:'Invoices',expenses:'Finance',reports:'Reports',marketplace:'Marketplace',onlineorders:'Online store',orders:'Online orders',delivery:'Delivery',branches:'Branches',team:'Workers',wperms:'Worker permissions',wperf:'Worker performance',wsched:'Worker schedule',loyalty:'Loyalty',shifts:'Worker shifts',ai:'AI assistant',help:'User guide',settings:'Settings'};
-  return `<div class="layout">
-  ${ownerSidebar(b,accent,user,bizSwitch)}
+  const shopFocus=!S.viewInvoiceId&&S.appView==='shop';
+  return `<div class="layout ${shopFocus?'shop-focus':''}">
+  ${shopFocus?'':ownerSidebar(b,accent,user,bizSwitch)}
   <div class="main-wrap">
     <header class="h-14 bg-white border-b flex items-center justify-between px-4 sticky top-0 z-20 no-print">
       <div class="flex items-center gap-2 min-w-0">
         <button type="button" id="menuToggle" class="sb-burger" aria-label="Open menu">${sbIcon('menu','')}</button>
+        ${shopFocus?`<button type="button" id="shopBackMenu" class="text-xs px-2.5 py-1.5 rounded-lg border bg-white">← Menu</button>`:''}
         <h1 class="font-semibold text-lg truncate">${S.viewInvoiceId?'Invoice':(titles[S.appView]||'Dashboard')}</h1>
       </div>
       <div class="flex items-center gap-2">
@@ -5344,13 +5488,13 @@ function secShop(b,a){
   const tot=cartTotal();
 
   return `<div class="mb-3 flex flex-wrap gap-2">${catTabs}</div>
-  <div class="pos-layout lg:grid lg:grid-cols-3 gap-6 w-full">
-  <div class="lg:col-span-2 min-w-0">
+  <div class="pos-layout w-full">
+  <div class="pos-products-col min-w-0">
     <input id="shopSearch" type="search" placeholder="Search by name or barcode…" value="${esc(S.search)}" class="w-full border rounded-xl px-4 py-2.5 mb-3 bg-white"/>
     <div class="flex flex-wrap gap-2 mb-4">${chips}</div>
     <div class="pos-product-grid grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">${cards}</div>
   </div>
-  <div class="pos-cart-panel bg-white rounded-2xl border p-4 h-fit sticky top-20">
+  <div class="pos-cart-panel bg-white rounded-2xl border p-4 h-fit sticky top-20 shadow-sm">
     <h3 class="font-bold text-lg mb-2">Cart ${cartCount()?`(${cartCount()})`:''}</h3>
     ${cartRows}
     ${cart.length?`<div class="mt-3 pt-3 border-t space-y-3">
@@ -5532,16 +5676,76 @@ async function startCameraBarcodeScan(onCode){
 
 
 let _bcLast=0;
-function genBarcode(){
-  // Generate 12 digits + EAN-13 check digit (local barcodes, not GS1-registered)
-  // monotonic counter: several barcodes made in the same millisecond must still differ
-  const now=Date.now();_bcLast=now>_bcLast?now:_bcLast+1;
-  let s='200'+String(_bcLast).slice(-9);
-  s=s.slice(0,12);
-  let sum=0;
-  for(let i=0;i<12;i++)sum+=parseInt(s[i],10)*(i%2===0?1:3);
-  const check=(10-(sum%10))%10;
-  return s+String(check);
+
+function autofillShortBarcodesAll(){
+  try{
+    const d=db();let total=0;
+    (d.businesses||[]).forEach(function(b){
+      total+=ensureProductBarcodes(b,{replaceLong:false});
+    });
+    if(total)console.log('[barcodes] auto-filled',total,'short codes');
+  }catch(e){}
+}
+function genBarcode(b){
+  // Short local barcode (6 characters): unique per business, easy to print/scan/type.
+  // Prefer numeric 6-digit codes in range 100000–999999; skip ones already used.
+  b=b||(typeof biz==='function'?biz():null);
+  const used=new Set();
+  ((b&&b.products)||[]).forEach(function(p){
+    const c=String(p.barcode||'').trim().toUpperCase();
+    if(c)used.add(c);
+  });
+  let seq=Number(b&&b._bcSeq)||0;
+  if(!seq){
+    // continue after highest existing short numeric code
+    ((b&&b.products)||[]).forEach(function(p){
+      const c=String(p.barcode||'').trim();
+      if(/^\d{4,8}$/.test(c))seq=Math.max(seq,parseInt(c,10));
+    });
+    if(seq<100000)seq=100000+(((b&&b.products)||[]).length||0);
+  }
+  for(let i=0;i<10000;i++){
+    seq++;
+    let code=String(seq);
+    // keep 6 digits when possible
+    if(code.length<6)code=code.padStart(6,'0');
+    if(code.length>6)code=code.slice(-6);
+    // avoid all-zeros / leading-zero-only
+    if(/^0+$/.test(code))continue;
+    if(!used.has(code)&&!used.has(code.toUpperCase())){
+      if(b)b._bcSeq=seq;
+      return code;
+    }
+  }
+  // last resort: 6-char base36
+  const fallback=Date.now().toString(36).toUpperCase().slice(-6);
+  return fallback;
+}
+/** True if barcode is a long auto EAN-style code we can safely replace when regenerating */
+function isLongAutoBarcode(code){
+  code=String(code||'').trim();
+  return /^\d{12,14}$/.test(code)&&code.indexOf('200')===0;
+}
+function ensureProductBarcodes(b, opts){
+  opts=opts||{};
+  if(!b)return 0;
+  if(!b.products)b.products=[];
+  let n=0;
+  const now=new Date().toISOString();
+  b.products.forEach(function(p){
+    if(!p)return;
+    const cur=String(p.barcode||'').trim();
+    const missing=!cur;
+    const replaceLong=!!opts.replaceLong&&isLongAutoBarcode(cur);
+    if(missing||replaceLong){
+      p.barcode=genBarcode(b);
+      p.updatedAt=now;
+      n++;
+    }
+    if(!p.sku){p.sku=genSKU(b,p.name);n++}
+  });
+  if(n){b.productsUpdatedAt=now;saveBiz(b)}
+  return n;
 }
 function barcodeSvg(code, opts){
   // Alphanumeric-capable visual barcode (Code128-like bars). Digits-only still works for product EAN-style codes.
@@ -5750,7 +5954,7 @@ function secStock(b,a){
   const products=(b.products||[]).filter(p=>p.active!==false);
   const low=products.filter(p=>(p.stock||0)<=(p.reorder||5));
   const expiring=products.filter(p=>p.expiry&&String(p.expiry)<=addDays(today(),30));
-  const prodOpts=sortAZ(products).map(p=>`<option value="${p.id}">${esc(p.name)} (stock ${p.stock||0})</option>`).join('');
+  const prodOpts=sortAZ(products).map(p=>`<option value="${p.id}">${esc(p.name)} (${esc(stockLabel(p,true))})</option>`).join('');
   const branchOpts=(b.branches||[]).map(br=>`<option value="${br.id}">${esc(br.name)}</option>`).join('');
   let body='';
   if(tab==='overview'){
@@ -5764,7 +5968,7 @@ function secStock(b,a){
         <td class="px-3 py-2 text-xs"><select data-punit="${p.id}" class="border rounded px-1 py-0.5 text-xs max-w-[80px]">
           ${UNIT_OPTIONS.map(u=>`<option value="${u.id}" ${(p.unit||'pc')===u.id?'selected':''}>${esc(u.suffix)}</option>`).join('')}
         </select></td>
-        <td class="px-3 py-2 font-semibold">${stockLabel(p)}</td>
+        <td class="px-3 py-2">${stockLabelHtml(p)}</td>
         <td class="px-3 py-2 text-xs">${esc(p.batch||'—')}</td>
         <td class="px-3 py-2 text-xs">${esc(p.expiry||'—')}</td>
         <td class="px-3 py-2 text-xs">${p.reorder||5}</td></tr>`;
@@ -5783,7 +5987,7 @@ function secStock(b,a){
     </div>
     <div class="overflow-x-auto bg-white rounded-xl border">
       <table class="w-full text-sm min-w-[720px]"><thead class="text-left text-slate-500 text-xs bg-slate-50"><tr>
-        <th class="px-3 py-2">Product</th><th class="px-3 py-2">SKU</th><th class="px-3 py-2">Barcode</th><th class="px-3 py-2">Unit</th><th class="px-3 py-2">Stock</th><th class="px-3 py-2">Batch</th><th class="px-3 py-2">Expiry</th><th class="px-3 py-2">Reorder</th>
+        <th class="px-3 py-2">Product</th><th class="px-3 py-2">SKU</th><th class="px-3 py-2">Barcode</th><th class="px-3 py-2">Unit</th><th class="px-3 py-2">Stock (full + left)</th><th class="px-3 py-2">Batch</th><th class="px-3 py-2">Expiry</th><th class="px-3 py-2">Reorder</th>
       </tr></thead><tbody>
       ${groupProducts(list).map(g=>{if(g.items.length===1)return stockRow(g.items[0],false);const open=grpOpen(g.key,!!q);const lowN=g.items.filter(p=>(p.stock||0)<=(p.reorder||5)).length;return `<tr class="border-t bg-slate-50"><td colspan="9" class="px-3 py-2"><button type="button" data-grp="${esc(g.key)}" class="w-full flex justify-between text-left font-semibold"><span><span class="inline-block w-4">${open?'▾':'▸'}</span> ${esc(g.label)}</span><span class="text-xs font-normal text-slate-500">${g.items.length} items${lowN?' · <b class=\"text-amber-700\">'+lowN+' low</b>':''}</span></button></td></tr>${open?g.items.map(p=>stockRow(p,true)).join(''):''}`}).join('')||'<tr><td colspan="9" class="px-3 py-8 text-center text-slate-400">No products</td></tr>'}
       </tbody></table>
@@ -5948,6 +6152,8 @@ function printProductPriceTags(products){
 }
 
 function secProducts(b,a){
+  /* stock display uses stockLabelHtml: "1 + 23 kg" when packQty is set */
+
   normalizeProductUnits(b);
   const q=(S.prodSearch||'').toLowerCase();
   let list=b.products||[];
@@ -5967,7 +6173,7 @@ function secProducts(b,a){
     </select></td>
     <td class="px-2 py-2"><input type="number" data-price="${p.id}" step="any" min="0" value="${p.price}" class="w-20 border rounded-lg px-2 py-1 text-sm" title="Unit price"/></td>
     <td class="px-2 py-2"><input type="number" data-pcost="${p.id}" value="${p.cost!=null?p.cost:''}" class="w-20 border rounded-lg px-2 py-1 text-sm" placeholder="Cost"/></td>
-    <td class="px-2 py-2"><input type="number" data-stock="${p.id}" step="any" min="0" value="${fmtStock(p.stock)}" class="w-16 border rounded-lg px-2 py-1 text-sm"/>${stockLabel(p)!==fmtStock(p.stock)?`<div class="text-[10px] text-slate-500 mt-0.5">${esc(stockLabel(p))}</div>`:''}</td>
+    <td class="px-2 py-2"><div class="text-sm mb-1">${stockLabelHtml(p)}</div><input type="number" data-stock="${p.id}" step="any" min="0" value="${fmtStock(p.stock)}" class="w-20 border rounded-lg px-2 py-1 text-xs text-slate-600" title="Packs (e.g. 1.23 = 1 full + 0.23 pack)"/></td>
     <td class="px-2 py-2"><input data-pbatch="${p.id}" value="${esc(p.batch||'')}" class="w-20 border rounded-lg px-2 py-1 text-xs"/></td>
     <td class="px-2 py-2"><input type="date" data-pexpiry="${p.id}" value="${esc(p.expiry||'')}" class="border rounded-lg px-1 py-1 text-xs"/></td>
     <td class="px-2 py-2"><button type="button" data-del-prod="${p.id}" class="text-xs text-red-600">×</button></td>
@@ -6019,7 +6225,7 @@ function secProducts(b,a){
       <input name="image" placeholder="Image URL" class="border rounded-xl px-3 py-2 sm:col-span-2"/>
       <button class="py-2.5 rounded-xl text-white font-semibold" style="background:${a}">Add product</button>
     </form>
-    <p class="text-xs text-slate-400 mt-2">SKU and barcode auto-generate if left blank. Categories from onboarding stay intact.</p>
+    <p class="text-xs text-slate-400 mt-2">SKU and short 6-digit barcodes auto-generate if left blank. Categories from onboarding stay intact.</p>
     <details id="bulkBox" class="mt-4 rounded-xl border bg-slate-50 p-3">
       <summary class="cursor-pointer font-semibold text-sm">➕ Add many variants at once (same product, different company / pack size)</summary>
       <p class="text-xs text-slate-500 mt-2">Example: <b>Kienyeji layers</b> from two companies in 2 pack sizes = 4 rows. Each row becomes its own product with its own price and stock, named like <i>Kienyeji layers - Company A - 20 kg</i>.</p>
@@ -6046,7 +6252,7 @@ function secProducts(b,a){
     <p class="text-sm text-slate-500">${(b.products||[]).length} products · full catalog</p>
     <div class="flex gap-2">
       <button type="button" id="genMissingSku" class="text-sm border px-3 py-2 rounded-xl bg-white">Generate missing SKUs</button>
-      <button type="button" id="genMissingBarcode" class="text-sm border px-3 py-2 rounded-xl bg-white">Generate missing barcodes</button>
+      <button type="button" id="genMissingBarcode" class="text-sm border px-3 py-2 rounded-xl bg-white">Generate short barcodes (missing / long auto)</button>
       <button type="button" id="printPriceTags" class="text-sm border px-3 py-2 rounded-xl bg-white">🖨 Print price tags</button>
       <button type="button" id="autoImages" class="text-sm border px-3 py-2 rounded-xl bg-white">Auto-add images</button>
       <button type="button" id="saveAllProd" class="text-sm text-white px-3 py-2 rounded-xl" style="background:${a}">Save catalog</button>
@@ -9112,7 +9318,7 @@ render();
     const u=productPriceUnit(p);const step=unitStep(u);
     const row=(b.cart||[]).find(c=>c.id===p.id);
     const next=normalizeQty(u,(row?Number(row.qty):0)+step);
-    if(stockNeeded(p,u,next)>(Number(p.stock)||0)+1e-9){toast('Only '+stockLabel(p)+' in stock');return}
+    if(!hasEnoughStock(p,u,next)){toast('Only '+stockLabel(p)+' in stock ('+stockAvailableIn(p,u)+' '+unitSuffix(u)+' available)');return}
     if(row){row.qty=next;row.unit=u;refreshCartLinePrice(row,p)}
     else{if(!b.cart)b.cart=[];b.cart.push(cartLineFromProduct(p,u,step))}
     saveBiz(b);render();toast('Added to cart')});
@@ -9122,7 +9328,7 @@ render();
     const u=row.unit||(p&&p.unit)||'pc';
     const step=unitStep(u);
     const next=normalizeQty(u,(Number(row.qty)||0)+step);
-    if(p&&stockNeeded(p,u,next)>(Number(p.stock)||0)+1e-9){toast('Only '+stockLabel(p)+' in stock');return}
+    if(p&&!hasEnoughStock(p,u,next)){toast('Only '+stockLabel(p)+' in stock ('+stockAvailableIn(p,u)+' '+unitSuffix(u)+' available)');return}
     row.qty=next;row.unit=u;refreshCartLinePrice(row,p||{});saveBiz(b);safeRender()});
   document.querySelectorAll('[data-dec]').forEach(btn=>btn.onclick=()=>{
     const b=biz();const id=btn.getAttribute('data-dec');const row=(b.cart||[]).find(c=>c.id===id);
@@ -9161,7 +9367,7 @@ render();
       const p=b.products.find(x=>x.id===row.id);
       const u=row.unit||(p&&p.unit)||'pc';
       let q=normalizeQty(u,inp.value);
-      if(p&&stockNeeded(p,u,q)>(Number(p.stock)||0)+1e-9){const f=sellFactor(p,u).factor||1;q=normalizeQty(u,Math.floor((Number(p.stock)||0)/f*100)/100);toast('Max stock '+stockLabel(p))}
+      if(p&&!hasEnoughStock(p,u,q)){q=normalizeQty(u,Math.max(0,stockAvailableIn(p,u)));toast('Max available: '+q+' '+unitSuffix(u)+' ('+stockLabel(p)+')')}
       if(q<=0){b.cart=b.cart.filter(c=>c.id!==row.id)}
       else{row.qty=q;row.unit=u;refreshCartLinePrice(row,p||{})}
       saveBiz(b);
@@ -9180,7 +9386,7 @@ render();
 
   function checkoutSale(){
     const b=biz();if(!b||!(b.cart||[]).length){alert('Cart empty');return null}
-    for(const c of b.cart){const p=b.products.find(x=>x.id===c.id);if(!p||(p.stock||0)+1e-9<stockNeeded(p,c.unit,c.qty)){alert('Not enough stock for '+(c.name||''));return null}}
+    for(const c of b.cart){const p=b.products.find(x=>x.id===c.id);if(!p||!hasEnoughStock(p,c.unit||productPriceUnit(p),c.qty)){alert('Not enough stock for '+(c.name||'')+' — available '+stockLabel(p));return null}}
     let total=cartTotal();const subtotal=cartSubtotal();const discountAmt=cartDiscountAmt();
     b.orderN=(b.orderN||0)+1;
     const items=b.cart.map(c=>({name:c.name,qty:c.qty,price:c.price,product_id:c.id,unit:c.unit||'pc',listPrice:c.listPrice,packQty:c.packQty,packUnit:c.packUnit}));
@@ -9328,15 +9534,25 @@ render();
     document.querySelectorAll('[data-pexpiry]').forEach(inp=>{const p=b.products.find(x=>x.id===inp.getAttribute('data-pexpiry'));if(p)p.expiry=(inp.value||'').trim()});
     document.querySelectorAll('[data-pimage]').forEach(inp=>{const p=b.products.find(x=>x.id===inp.getAttribute('data-pimage'));if(p)p.image=(inp.value||'').trim()});
     document.querySelectorAll('[data-stock]').forEach(inp=>{const p=b.products.find(x=>x.id===inp.getAttribute('data-stock'));if(p)p.stock=Math.max(0,Number(inp.value)||0)});
-    saveBiz(b);return b.products.length;
+    const now=new Date().toISOString();
+    (b.products||[]).forEach(function(p){ if(p) p.updatedAt=now; });
+    b.productsUpdatedAt=now;
+    saveBiz(b);
+    return b.products.length;
   }
-  document.querySelectorAll('[data-price],[data-pname],[data-psku],[data-pbarcode],[data-psub],[data-pimage],[data-stock],[data-pcost],[data-pbatch],[data-pexpiry],[data-ppack],[data-ppacku]').forEach(inp=>{inp.onchange=()=>{saveProductFields();toast('Saved')}});
+  function afterProductSave(){
+    const offline=typeof navigator!=='undefined'&&navigator.onLine===false;
+    toast(offline?'Saved offline — Shop updated · will sync when online':'Saved — Shop & server updating');
+    // If user is on shop on another tab of same SPA state, refresh
+    if(S.appView==='shop'){ try{render()}catch(e){} }
+  }
+  document.querySelectorAll('[data-price],[data-pname],[data-psku],[data-pbarcode],[data-psub],[data-pimage],[data-stock],[data-pcost],[data-pbatch],[data-pexpiry],[data-ppack],[data-ppacku]').forEach(inp=>{inp.onchange=()=>{saveProductFields();afterProductSave()}});
   const autoImgBtn=document.getElementById('autoImages');
   if(autoImgBtn)autoImgBtn.onclick=()=>{const b=biz();let n=0;(b.products||[]).forEach(p=>{p.image=autoImageFor(p.name,p.sourceCat,p.sub);n++});saveBiz(b);render();toast('Images set on '+n+' products')};
   const sap=document.getElementById('saveAllProd');
-  if(sap)sap.onclick=()=>{const n=saveProductFields();render();toast('Catalog saved — '+n)};
+  if(sap)sap.onclick=()=>{const n=saveProductFields();afterProductSave();render();toast('Catalog saved — '+n+' product(s)')};
   const ss2=document.getElementById('saveStock');
-  if(ss2)ss2.onclick=()=>{saveProductFields();render();toast('Stock saved')};
+  if(ss2)ss2.onclick=()=>{saveProductFields();afterProductSave();render();toast('Stock saved')};
   document.querySelectorAll('[data-del-prod]').forEach(btn=>btn.onclick=()=>{
     if(!confirm('Remove?'))return;const b=biz();const did=btn.getAttribute('data-del-prod');const gone=b.products.find(p=>p.id===did);b.deletedProducts=mergeTombstones(b.deletedProducts,[{id:did,name:gone&&gone.name}]);b.products=b.products.filter(p=>p.id!==did);saveBiz(b);render()});
   const ap=document.getElementById('addProd');
@@ -10437,7 +10653,7 @@ render();
     const name=String(fd.get('name')||'').trim();
     if(!name)return;
     const sku=String(fd.get('sku')||'').trim()||genSKU(b,name);
-    const barcode=String(fd.get('barcode')||'').trim()||genBarcode();
+    const barcode=String(fd.get('barcode')||'').trim()||genBarcode(biz());
     const stock=Number(fd.get('stock'))||0;
     const unit=String(fd.get('unit')||'pc').trim()||'pc';
     const packQty=Number(fd.get('packQty'))||1;
@@ -10505,7 +10721,7 @@ render();
         if(seen[key]||b.products.some(x=>String(x.name||'').toLowerCase()===key)){alert('"'+name+'" already exists or is repeated. Change the company or pack size on that row.');return}
         seen[key]=1;
         const stock=Number(g('stock'))||0;
-        made.push({id:uid(),name,sku:genSKU(b,name),barcode:genBarcode(),unit,packQty,packUnit,brand,category,sourceCat,sub:subName||'Custom',
+        made.push({id:uid(),name,sku:genSKU(b,name),barcode:genBarcode(b),unit,packQty,packUnit,brand,category,sourceCat,sub:subName||'Custom',
           price:Number(g('price'))||0,cost:g('cost')===''?null:Number(g('cost')),stock:normalizeQty(unit,stock),reorder:Number(g('reorder'))||5,
           batch:'',expiry:'',serial:'',image:'',active:true,_open:stock});
       }
@@ -10532,8 +10748,9 @@ render();
   const genMissingBarcode=document.getElementById('genMissingBarcode');
   if(genMissingBarcode)genMissingBarcode.onclick=()=>{
     const b=biz();let n=0;
-    (b.products||[]).forEach(p=>{if(!p.barcode){p.barcode=genBarcode();n++}});
-    saveBiz(b);toast(n+' barcode(s) generated');render();
+    // Short barcodes for products missing one; also shorten old long auto EAN codes (200…)
+    n=ensureProductBarcodes(b,{replaceLong:true});
+    toast(n? (n+' short barcode(s) set'):'All products already have barcodes');render();
   };
 
   
@@ -10589,7 +10806,7 @@ render();
       const p=(b.products||[]).find(x=>x.id===row.id)||{};
       row.unit=sel.value||productPriceUnit(p);delete row.customPrice;
       row.qty=normalizeQty(row.unit,row.qty);
-      if(p.id&&stockNeeded(p,row.unit,row.qty)>(Number(p.stock)||0)+1e-9){row.qty=normalizeQty(row.unit,Math.floor((Number(p.stock)||0)/(sellFactor(p,row.unit).factor||1)*100)/100);toast('Qty reduced to available stock')}
+      if(p.id&&!hasEnoughStock(p,row.unit,row.qty)){row.qty=normalizeQty(row.unit,Math.max(0,stockAvailableIn(p,row.unit)));toast('Qty reduced to available stock')}
       if(row.qty<=0)b.cart=b.cart.filter(c=>c.id!==row.id);else refreshCartLinePrice(row,p);
       saveBiz(b);toast('Unit '+unitLabel(row.unit)+' · '+kes(row.price)+' each');safeRender();
     };
@@ -10833,6 +11050,10 @@ const platformForm=document.getElementById('platformForm');
   };
 
   
+  
+  const shopBackMenu=document.getElementById('shopBackMenu');
+  if(shopBackMenu)shopBackMenu.onclick=function(){S.appView='dashboard';render();};
+
   const notifBellBtn=document.getElementById('notifBellBtn');
   if(notifBellBtn)notifBellBtn.onclick=function(ev){
     ev.stopPropagation();
@@ -11274,6 +11495,7 @@ try{
   const g=new URLSearchParams(location.search).get('go');
   if(g && false){ /* startup always home — deep links disabled on cold boot */ }
 }catch(e){}
+try{autofillShortBarcodesAll()}catch(e){}
 render(); // show Home immediately
 // Hard refresh / first load: auto sync to and from server when online
 (function bootSync(){
@@ -11287,6 +11509,7 @@ document.addEventListener('visibilitychange',function(){
   if(document.visibilityState==='visible'&&typeof navigator!=='undefined'&&navigator.onLine&&API_TOKEN&&SERVER_MODE){
     try{ fullServerSync({quiet:true}); }catch(e){}
     try{ refreshClientNotifications().then(function(){try{render()}catch(e){}}); }catch(e){}
+    try{ if(navigator.onLine&&typeof flushDirtyBusinesses==='function') flushDirtyBusinesses().then(function(){return fullServerSync({quiet:true})}); }catch(e){}
   }
 });
 
@@ -11342,7 +11565,10 @@ setInterval(function(){
   window.addEventListener('online',function(){
     setNet();
     try{
-      fullServerSync({quiet:false}).then(function(){ toast('Back online — data synced'); }).catch(function(){});
+      Promise.resolve(typeof flushDirtyBusinesses==='function'?flushDirtyBusinesses():null)
+        .then(function(){ return fullServerSync({quiet:false}); })
+        .then(function(){ toast('Back online — products & sales synced'); try{render()}catch(e){} })
+        .catch(function(){ try{flushOfflineSales()}catch(e2){} });
     }catch(e){
       try{flushOfflineSales()}catch(e2){}
     }
