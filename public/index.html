@@ -2270,6 +2270,47 @@ function hasEnoughStock(p, sellUnit, qty){
   const st=Number(p&&p.stock)||0;
   return need<=st+1e-9;
 }
+/**
+ * When only a fraction of a pack is left (e.g. 0.23 of a 100 kg bag = 23 kg),
+ * sell in the pack content unit (kg/m/…) instead of whole pc/bag.
+ */
+function bestSellUnit(p){
+  const base=productPriceUnit(p);
+  const packQ=productPackQty(p);
+  const packU=productPackUnit(p);
+  const st=Number(p&&p.stock)||0;
+  if(!(packQ>1))return base;
+  if(st>1e-9 && st<1-1e-9)return packU;
+  // Full unit(s) left but user may still want content unit later — default to whole
+  return base;
+}
+/** Unit + qty to add when tapping a product in Shop / barcode */
+function preferredCartAdd(p){
+  if(!p)return null;
+  const st=Number(p.stock)||0;
+  if(st<=1e-9)return null;
+  let u=bestSellUnit(p);
+  let qty=unitStep(u);
+  // Can't sell even one whole unit → force pack content unit
+  if(!hasEnoughStock(p,u,qty)&&productPackQty(p)>1){
+    u=productPackUnit(p);
+    qty=unitStep(u);
+  }
+  let avail=stockAvailableIn(p,u);
+  if(avail<=1e-9){
+    // try pack unit once more
+    if(productPackQty(p)>1){
+      u=productPackUnit(p);
+      avail=stockAvailableIn(p,u);
+      qty=unitStep(u);
+    }
+  }
+  if(avail<=1e-9)return null;
+  if(qty>avail)qty=normalizeQty(u,avail);
+  if(qty<=0||!hasEnoughStock(p,u,qty))return null;
+  return {unit:u,qty:qty,avail:avail};
+}
+
 function calcCartPricing(p, sellUnit, qty){
   p=p||{};
   const listPrice=Number(p.price)||0;
@@ -5428,13 +5469,15 @@ function secShop(b,a){
   let ci=0;
   const cardOf=(p)=>{
     const bc=borders[(ci++)%borders.length];const inC=cartMap[p.id];const st=p.stock||0;
+    const partial=productPackQty(p)>1&&st>0&&st<1;
+    const sellU=bestSellUnit(p);
     return `<button type="button" data-add="${p.id}" class="text-left bg-white rounded-2xl border overflow-hidden hover:shadow-md ${inC?'card-sel':''}" ${st<=0?'disabled':''}>
       <div class="flex gap-3 p-3">
         ${productThumb(p,64)}
         <div class="min-w-0 flex-1">
           <div class="flex justify-between gap-2"><p class="font-semibold text-sm leading-snug">${esc(p.name)}</p>
-          <span class="text-xs px-2 py-0.5 rounded-full shrink-0 h-fit ${st<=0?'bg-red-100 text-red-700':st<=5?'bg-amber-100 text-amber-800':'bg-emerald-50 text-emerald-700'}">${st<=0?'Out':stockLabel(p,true)+' left'}</span></div>
-          <p class="text-xs text-slate-400 mt-1">${esc(pricePerLabel(p.unit||'pc'))} · ${esc(p.sub||'')}</p>
+          <span class="text-xs px-2 py-0.5 rounded-full shrink-0 h-fit ${st<=0?'bg-red-100 text-red-700':partial?'bg-amber-100 text-amber-900':st<=5?'bg-amber-100 text-amber-800':'bg-emerald-50 text-emerald-700'}">${st<=0?'Out':stockLabel(p,true)+' left'}</span></div>
+          <p class="text-xs text-slate-400 mt-1">${esc(pricePerLabel(p.unit||'pc'))} · ${esc(p.sub||'')}${partial?' · <span class="text-amber-800 font-medium">sell as '+esc(unitSuffix(sellU))+'</span>':''}</p>
           <p class="font-bold mt-1" style="color:${bc}">${kes(p.price)}${inC?` ×${inC}`:''}</p>
         </div>
       </div>
@@ -5583,14 +5626,24 @@ function addProductToCartByBarcode(code){
   const p=findProductByBarcode(b, code);
   if(!p){toast('No product for: '+code);return null}
   if(p.active===false){toast('Product inactive');return null}
-  if((p.stock||0)<=0){toast(p.name+' is out of stock');return null}
+  if((p.stock||0)<=1e-9){toast(p.name+' is out of stock');return null}
   if(!b.cart)b.cart=[];
+  const pref=preferredCartAdd(p);
+  if(!pref){toast(p.name+' — no sellable qty ('+stockLabel(p)+')');return null}
   const line=b.cart.find(c=>c.id===p.id);
-  const u=productPriceUnit(p);
-  if(line){line.qty=normalizeQty(u,(Number(line.qty)||0)+unitStep(u));line.unit=u;refreshCartLinePrice(line,p)}
-  else b.cart.push(cartLineFromProduct(p,u,unitStep(u)));
+  if(line){
+    let u=line.unit||pref.unit;
+    let next=normalizeQty(u,(Number(line.qty)||0)+unitStep(u));
+    if(!hasEnoughStock(p,u,next)&&productPackQty(p)>1){
+      u=productPackUnit(p);
+      if(line.unit!==u){line.unit=u;line.qty=0}
+      next=normalizeQty(u,(Number(line.qty)||0)+unitStep(u));
+    }
+    if(!hasEnoughStock(p,u,next)){toast('Only '+stockLabel(p)+' left');return null}
+    line.qty=next;line.unit=u;refreshCartLinePrice(line,p);
+  }else b.cart.push(cartLineFromProduct(p,pref.unit,pref.qty));
   saveBiz(b);
-  toast('✓ '+p.name);
+  toast('✓ '+p.name+(pref.unit!==productPriceUnit(p)?(' · '+pref.unit):''));
   try{if(window.navigator&&navigator.vibrate)navigator.vibrate(30)}catch(e){}
   return p;
 }
@@ -9314,14 +9367,49 @@ render();
 
   document.querySelectorAll('[data-add]').forEach(btn=>btn.onclick=()=>{
     const b=biz();if(!b)return;
-    const p=b.products.find(x=>x.id===btn.getAttribute('data-add'));if(!p||(p.stock||0)<=0)return;
-    const u=productPriceUnit(p);const step=unitStep(u);
+    const p=b.products.find(x=>x.id===btn.getAttribute('data-add'));if(!p||(p.stock||0)<=1e-9)return;
+    const pref=preferredCartAdd(p);
+    if(!pref){toast(p.name+' — no sellable stock left ('+stockLabel(p)+')');return}
+    let u=pref.unit;
     const row=(b.cart||[]).find(c=>c.id===p.id);
-    const next=normalizeQty(u,(row?Number(row.qty):0)+step);
-    if(!hasEnoughStock(p,u,next)){toast('Only '+stockLabel(p)+' in stock ('+stockAvailableIn(p,u)+' '+unitSuffix(u)+' available)');return}
-    if(row){row.qty=next;row.unit=u;refreshCartLinePrice(row,p)}
-    else{if(!b.cart)b.cart=[];b.cart.push(cartLineFromProduct(p,u,step))}
-    saveBiz(b);render();toast('Added to cart')});
+    // Existing line: keep its unit if still possible; else switch to pack unit
+    if(row){
+      u=row.unit||u;
+      const step=unitStep(u);
+      let next=normalizeQty(u,(Number(row.qty)||0)+step);
+      if(!hasEnoughStock(p,u,next)){
+        // switch to pack content unit for remainder
+        if(productPackQty(p)>1){
+          u=productPackUnit(p);
+          const av=stockAvailableIn(p,u);
+          const already=row.unit===u?(Number(row.qty)||0):0;
+          // if previous unit was whole packs, convert remainder only as content add
+          if(row.unit!==u){
+            row.unit=u;row.qty=0;refreshCartLinePrice(row,p);
+          }
+          next=normalizeQty(u,(Number(row.qty)||0)+unitStep(u));
+          if(!hasEnoughStock(p,u,next)){
+            toast('Only '+stockLabel(p)+' left ('+av+' '+unitSuffix(u)+')');
+            return;
+          }
+        }else{
+          toast('Only '+stockLabel(p)+' in stock');
+          return;
+        }
+      }
+      row.qty=next;row.unit=u;refreshCartLinePrice(row,p);
+      saveBiz(b);render();
+      toast(productPackQty(p)>1&&u===productPackUnit(p)?('Added · selling in '+unitSuffix(u)):('Added to cart'));
+      return;
+    }
+    if(!b.cart)b.cart=[];
+    b.cart.push(cartLineFromProduct(p,pref.unit,pref.qty));
+    saveBiz(b);render();
+    const msg=(pref.unit!==productPriceUnit(p))?
+      ('Added as '+pref.qty+' '+unitSuffix(pref.unit)+' (partial pack — '+stockLabel(p)+')'):
+      'Added to cart';
+    toast(msg);
+  });
   document.querySelectorAll('[data-inc]').forEach(btn=>btn.onclick=()=>{
     const b=biz();const row=(b.cart||[]).find(c=>c.id===btn.getAttribute('data-inc'));if(!row)return;
     const p=b.products.find(x=>x.id===row.id);
