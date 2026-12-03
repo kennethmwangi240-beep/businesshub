@@ -906,6 +906,11 @@ html[data-theme="dark"] [style*="--tile"],html[data-theme="dark"] .stat-tile{col
   padding-top:1rem;
   text-align:center;
 }
+@font-face{font-family:"Poppins";font-style:normal;font-weight:800;font-display:swap;src:url(/vendor/fonts/poppins-latin-800-normal.woff2) format("woff2")}
+.bh-brand-name{font-family:"Poppins","Segoe UI",system-ui,sans-serif;font-weight:800;font-size:1.2rem;letter-spacing:.2px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 0 rgba(255,255,255,.55),0 3px 6px rgba(15,23,42,.30),0 6px 14px rgba(15,23,42,.18)}
+html[data-theme="dark"] .bh-brand-name{text-shadow:0 2px 0 rgba(0,0,0,.45),0 4px 12px rgba(0,0,0,.55)}
+@media(max-width:560px){.bh-brand-name{font-size:1.02rem}#themeToggle,.bh-hide-sm{display:none!important}}
+.bh-wordmark{font-family:"Poppins","Segoe UI",system-ui,sans-serif;font-weight:800;font-size:1.7rem;line-height:1.1;text-align:center;margin:0 0 .35rem;color:#fbbf24;text-shadow:0 2px 0 rgba(0,0,0,.35),0 5px 14px rgba(0,0,0,.55)}
 .auth-logo-mark{
   width:3.5rem;
   height:3.5rem;
@@ -3084,8 +3089,14 @@ function auditMerge(a,b2,max){
   });
   return Object.keys(m).map(function(k){return m[k]}).sort(function(x,y){return String(y.at||'').localeCompare(String(x.at||''))}).slice(0,max||AUDIT_BIZ_MAX);
 }
+let _lastAudit={};
 function pushAudit(action, detail, extra){
   try{
+    /* the same event fired twice within 3 s (double tap, re-entrant handler) is one audit entry */
+    const _k=String(action)+'|'+String(detail==null?'':detail)+'|'+String((extra&&extra.businessId)||'');
+    const _now=Date.now();
+    if(_lastAudit[_k]&&_now-_lastAudit[_k]<3000)return;
+    _lastAudit[_k]=_now;
     const d=db();
     const u=currentUser();const cw=currentWorker();
     const asWorker=!!(cw&&cw.worker&&!u);
@@ -3972,7 +3983,18 @@ function restoreAdminBackup(payload){
 function openModal(h){document.getElementById('modalBox').innerHTML=h;document.getElementById('modal').classList.remove('hidden')}
 function closeModal(){document.getElementById('modal').classList.add('hidden')}
 document.getElementById('modal').onclick=e=>{if(e.target.id==='modal')closeModal()};
-function pwField(name,ph,req){return `<div class="pw-wrap mt-1"><input name="${name}" type="password" ${req?'required':''} minlength="4" class="w-full border rounded-xl px-3 py-2.5" placeholder="${ph||''}"/><button type="button" class="eye-btn" data-toggle-pw tabindex="-1">Show</button></div>`}
+/* Ask the browser / password manager to save (or update) a login. Chrome and the installed app use the Credential
+   Management API; other browsers rely on the autocomplete attributes of the form that was just submitted. */
+function offerSavePassword(id,password,name){
+  try{
+    if(!id||!password)return;
+    if(window.PasswordCredential&&navigator.credentials&&navigator.credentials.store){
+      const c=new PasswordCredential({id:String(id),password:String(password),name:String(name||id)});
+      navigator.credentials.store(c).catch(function(){});
+    }
+  }catch(e){}
+}
+function pwField(name,ph,req,ac){return `<div class="pw-wrap mt-1"><input name="${name}" id="pw_${name}" type="password" autocomplete="${ac||(name==='password2'?'new-password':'current-password')}" autocapitalize="none" spellcheck="false" ${req?'required':''} minlength="4" class="w-full border rounded-xl px-3 py-2.5" placeholder="${ph||''}"/><button type="button" class="eye-btn" data-toggle-pw tabindex="-1">Show</button></div>`}
 
 
 const AUTO_IMAGES={
@@ -4529,21 +4551,21 @@ function viewWorkerLogin(){
   return `<div class="auth-glass-bg">
   <div class="auth-glass-card">
     <button type="button" data-go="login" class="auth-back mb-4">← Owner login</button>
-    <div class="text-center mb-2"><div class="auth-logo-mark">BH</div></div>
+    <div class="text-center mb-2"><div class="auth-logo-mark">BH</div><div class="bh-wordmark">MyBusinessHub</div></div>
     <h1 class="text-2xl font-bold text-center">Worker login</h1>
     <p class="auth-sub text-center">Staff only. You cannot open the owner dashboard from here.</p>
-    <form id="workerLoginForm" class="mt-6 space-y-4">
+    <form id="workerLoginForm" method="post" action="#" autocomplete="on" class="mt-6 space-y-4">
       <div>
         <label>Owner email</label>
-        <input name="ownerEmail" type="email" required class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="owner@business.com"/>
+        <input name="ownerEmail" type="email" required autocomplete="off" class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="owner@business.com"/>
       </div>
       <div>
         <label>Your username</label>
-        <input name="username" required autocomplete="username" class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="e.g. jane"/>
+        <input name="username" id="wUsername" type="text" required autocomplete="username" autocapitalize="none" class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="e.g. jane"/>
       </div>
       <div>
         <label>Your password</label>
-        ${pwField('password','',true)}
+        ${pwField('password','',true,'current-password')}
       </div>
       <p id="workerLoginErr" class="hidden text-sm text-red-600"></p>
       <button type="submit" class="auth-btn-primary">Log in as worker</button>
@@ -4648,18 +4670,18 @@ function viewLogin(){
       <button type="button" data-go="landing" class="auth-back">← Back</button>
       ${installBtn('text-xs px-3 py-1.5 rounded-lg border border-white/25 text-white/90 bg-white/10','Install app')}
     </div>
-    <div class="text-center mb-1"><div class="auth-logo-mark">BH</div></div>
+    <div class="text-center mb-1"><div class="auth-logo-mark">BH</div><div class="bh-wordmark">MyBusinessHub</div></div>
     <h1 class="text-2xl font-bold text-center">Owner log in</h1>
     <p class="auth-sub text-center">Business owners manage the full shop from this account. Same email & password on phone or computer.</p>
     ${unlocked ? `
-    <form id="loginForm" class="mt-6 space-y-4">
+    <form id="loginForm" method="post" action="#" autocomplete="on" class="mt-6 space-y-4">
       <div>
         <label>Email</label>
-        <input name="email" type="email" required class="w-full border rounded-xl px-3 py-2.5 mt-1"/>
+        <input name="email" id="loginEmail" type="email" required autocomplete="username" autocapitalize="none" class="w-full border rounded-xl px-3 py-2.5 mt-1"/>
       </div>
       <div>
         <label>Password</label>
-        ${pwField('password','',true)}
+        ${pwField('password','',true,'current-password')}
       </div>
       <label class="flex items-center gap-2 text-sm" style="color:rgba(226,232,240,.85)">
         <input type="checkbox" name="remember" id="rememberMe" checked/>
@@ -4694,14 +4716,14 @@ function viewRegister(){
   return `<div class="auth-glass-bg">
   <div class="auth-glass-card">
     <button type="button" data-go="landing" class="auth-back mb-3">← Back</button>
-    <div class="text-center mb-1"><div class="auth-logo-mark">BH</div></div>
+    <div class="text-center mb-1"><div class="auth-logo-mark">BH</div><div class="bh-wordmark">MyBusinessHub</div></div>
     <h1 class="text-2xl font-bold text-center">Create owner account</h1>
     <p class="auth-sub text-center">Start managing your business in minutes.</p>
-    <form id="regForm" class="mt-6 space-y-4">
-      <div><label>Name</label><input name="name" class="w-full border rounded-xl px-3 py-2.5 mt-1"/></div>
-      <div><label>Email</label><input name="email" type="email" required class="w-full border rounded-xl px-3 py-2.5 mt-1"/></div>
-      <div><label>Password</label>${pwField('password','Min. 8 characters',true)}</div>
-      <div><label>Confirm</label>${pwField('password2','',true)}</div>
+    <form id="regForm" method="post" action="#" autocomplete="on" class="mt-6 space-y-4">
+      <div><label>Name</label><input name="name" autocomplete="name" class="w-full border rounded-xl px-3 py-2.5 mt-1"/></div>
+      <div><label>Email</label><input name="email" type="email" required autocomplete="username" autocapitalize="none" class="w-full border rounded-xl px-3 py-2.5 mt-1"/></div>
+      <div><label>Password</label>${pwField('password','Min. 8 characters',true,'new-password')}</div>
+      <div><label>Confirm</label>${pwField('password2','',true,'new-password')}</div>
       <p id="regErr" class="hidden text-sm text-red-600"></p>
       <button type="submit" class="auth-btn-primary">Create account</button>
     </form>
@@ -4713,13 +4735,13 @@ function viewForgot(){
   return `<div class="auth-glass-bg">
   <div class="auth-glass-card">
     <button type="button" data-go="login" class="auth-back mb-4">← Back to login</button>
-    <div class="text-center mb-1"><div class="auth-logo-mark">BH</div></div>
+    <div class="text-center mb-1"><div class="auth-logo-mark">BH</div><div class="bh-wordmark">MyBusinessHub</div></div>
     <h1 class="text-2xl font-bold text-center">Account recovery</h1>
     <p class="auth-sub text-center">Reset your password with a one-time recovery code.</p>
-    <form id="forgotForm" class="mt-6 space-y-4">
+    <form id="forgotForm" method="post" action="#" autocomplete="on" class="mt-6 space-y-4">
       <div>
         <label>Account email</label>
-        <input name="email" type="email" required class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="you@email.com"/>
+        <input name="email" type="email" required autocomplete="username" autocapitalize="none" class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="you@email.com"/>
       </div>
       <div id="codeStep" class="hidden space-y-4">
         <div class="rounded-xl p-3 text-sm" style="background:rgba(251,191,36,.15);border:1px solid rgba(251,191,36,.35);color:#fef3c7">
@@ -4729,15 +4751,15 @@ function viewForgot(){
         </div>
         <div>
           <label>Enter recovery code</label>
-          <input name="code" inputmode="numeric" class="w-full border rounded-xl px-3 py-2.5 mt-1 tracking-widest text-center" placeholder="6-digit code"/>
+          <input name="code" inputmode="numeric" autocomplete="one-time-code" class="w-full border rounded-xl px-3 py-2.5 mt-1 tracking-widest text-center" placeholder="6-digit code"/>
         </div>
         <div>
           <label>New password</label>
-          ${pwField('password','Min. 8 characters',false)}
+          ${pwField('password','Min. 8 characters',false,'new-password')}
         </div>
         <div>
           <label>Confirm password</label>
-          ${pwField('password2','',false)}
+          ${pwField('password2','',false,'new-password')}
         </div>
       </div>
       <p id="forgotErr" class="hidden text-sm text-red-600"></p>
@@ -4754,20 +4776,20 @@ function viewAdminLogin(){
   return `<div class="auth-glass-bg">
   <div class="auth-glass-card">
     <div class="text-center mb-4">
-      <div class="auth-logo-mark">BH</div>
+      <div class="auth-logo-mark">BH</div><div class="bh-wordmark">MyBusinessHub</div>
       <h1 class="text-2xl font-bold">Platform admin</h1>
       <p class="auth-sub">BusinessHub Kenya · operator access only</p>
       <div class="mt-3">${installBtn('text-xs px-3 py-1.5 rounded-lg border border-white/25 text-white/90 bg-white/10','Install admin app')}</div>
     </div>
-    <form id="adminLoginForm" class="space-y-4">
+    <form id="adminLoginForm" method="post" action="#" autocomplete="on" class="space-y-4">
       <div>
         <label>Admin email</label>
-        <input name="email" type="email" required autocomplete="username"
+        <input name="email" type="email" required autocomplete="username" autocapitalize="none"
           class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="admin@businesshub.ke"/>
       </div>
       <div>
         <label>Password</label>
-        ${pwField('password','',true)}
+        ${pwField('password','',true,'current-password')}
       </div>
       <p id="adminLoginErr" class="hidden text-sm text-red-600"></p>
       <button type="submit" class="auth-btn-primary">Log in to admin</button>
@@ -4790,7 +4812,7 @@ function viewAdminRegister(){
   if(hasAdmin){
     return `<div class="auth-glass-bg">
       <div class="auth-glass-card text-center">
-        <div class="auth-logo-mark mx-auto">BH</div>
+        <div class="auth-logo-mark mx-auto">BH</div><div class="bh-wordmark">MyBusinessHub</div>
         <h1 class="text-xl font-bold">Admin already exists</h1>
         <p class="auth-sub mt-2">A platform admin account is already registered on this device. Log in with that email and password.</p>
         <button type="button" data-go="adminLogin" class="auth-btn-primary mt-6">Go to admin login</button>
@@ -4800,18 +4822,18 @@ function viewAdminRegister(){
   return `<div class="auth-glass-bg">
   <div class="auth-glass-card" style="max-width:32rem">
     <div class="text-center mb-4">
-      <div class="auth-logo-mark">BH</div>
+      <div class="auth-logo-mark">BH</div><div class="bh-wordmark">MyBusinessHub</div>
       <h1 class="text-2xl font-bold">Admin registration</h1>
       <p class="auth-sub">Create the only platform owner account for BusinessHub Kenya</p>
     </div>
-    <form id="adminRegForm" class="space-y-4 text-sm">
+    <form id="adminRegForm" method="post" action="#" autocomplete="on" class="space-y-4 text-sm">
       <div>
         <label>Full name</label>
         <input name="name" required class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="Your full name"/>
       </div>
       <div>
         <label>Admin email</label>
-        <input name="email" type="email" required class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="admin@businesshub.ke"/>
+        <input name="email" type="email" required autocomplete="username" autocapitalize="none" class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="admin@businesshub.ke"/>
         <p class="text-xs mt-1" style="color:rgba(148,163,184,.8)">This email is used only for platform admin login — not client shops.</p>
       </div>
       <div>
@@ -4825,11 +4847,11 @@ function viewAdminRegister(){
       <div class="grid grid-cols-2 gap-3">
         <div>
           <label>Password</label>
-          ${pwField('password','Min. 6 characters',true)}
+          ${pwField('password','Min. 6 characters',true,'new-password')}
         </div>
         <div>
           <label>Confirm password</label>
-          ${pwField('password2','',true)}
+          ${pwField('password2','',true,'new-password')}
         </div>
       </div>
       <p id="adminRegErr" class="hidden text-sm text-red-600"></p>
@@ -5015,7 +5037,7 @@ function viewWorkerApp(){
         <div style="display:flex;align-items:center;gap:8px;min-width:0">
           <button type="button" id="workerMenuToggle" style="padding:6px 10px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;cursor:pointer">☰</button>
           <button type="button" id="workerBackBtn" style="padding:6px 12px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;cursor:pointer;font-size:13px">← Back</button>
-          <p class="worker-biz-name" style="font-weight:600;font-size:14px;margin:0;overflow:hidden;text-overflow:ellipsis;color:#0f172a;background:rgba(15,23,42,.04)!important;border-color:#e2e8f0!important;box-shadow:0 1px 4px rgba(0,0,0,.08)!important">${esc(b.name)}</p>
+          <p class="worker-biz-name bh-brand-name" style="color:#0b3a8f;background:transparent!important;border:0!important;box-shadow:none!important;margin:0;">${esc(b.name)}</p>
         </div>
         <button type="button" id="workerSignOut2" style="border:0;background:transparent;color:#64748b;font-size:12px;cursor:pointer">Log out</button>
       </header>
@@ -5163,13 +5185,13 @@ function viewApp(){
       <div class="flex items-center gap-2 min-w-0">
         <button type="button" id="menuToggle" class="sb-burger" aria-label="Open menu">${sbIcon('menu','')}</button>
         ${shopFocus?`<button type="button" id="shopBackMenu" class="text-xs px-2.5 py-1.5 rounded-lg border bg-white">← Menu</button>`:''}
-        <h1 class="font-semibold text-lg truncate">${S.viewInvoiceId?'Invoice':(titles[S.appView]||'Dashboard')}</h1>
+        <div class="min-w-0" style="line-height:1.1"><div class="bh-brand-name" style="color:${accent}">${esc(b.name)}</div><h1 class="text-xs font-medium text-slate-500 truncate" style="margin-top:2px">${S.viewInvoiceId?'Invoice':(titles[S.appView]||'Dashboard')}</h1></div>
       </div>
       <div class="flex items-center gap-2">
         ${notifBellHtml()}
         <button type="button" id="themeToggle" class="text-xs px-2.5 py-1.5 rounded-lg border bg-white" title="Theme">◐ Theme</button>
         ${installBtn('text-xs px-3 py-1.5 rounded-lg','Install app',accent)}
-        <span class="text-xs px-2 py-1 rounded-full bg-slate-100">${cartCount()} in cart</span>
+        <span class="bh-hide-sm text-xs px-2 py-1 rounded-full bg-slate-100">${cartCount()} in cart</span>
         <button type="button" data-nav="shop" class="text-xs px-3 py-1.5 rounded-lg text-white font-medium" style="background:${accent}">Shop</button>
       </div>
     </header>
@@ -8889,6 +8911,7 @@ function bind(){
     if(found.suspended){err.textContent='This worker account is suspended. Ask the owner to reactivate it.';err.classList.remove('hidden');return}
     // Successful login clears any previous sale lock — password already verified here
     unlockWorkerRecord(found);
+    offerSavePassword(found.username||username,password,found.name||found.firstName||username);
     // Clear owner session if any
     d.session=null;d.currentBizId=bizFound.id;save(d);
     try{ saveBiz(bizFound); }catch(e){}
@@ -9283,6 +9306,7 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.getAttribut
       API_TOKEN=data.token;
       try{localStorage.setItem('bh_api_token',API_TOKEN)}catch(e){}
       rememberOfflineLogin(email,password);
+      offerSavePassword(email,password,data.user&&data.user.name);
       const d=db();
       let u=d.users.find(function(x){return x.id===data.user.id||String(x.email||'').toLowerCase()===email});
       if(!u){u={id:data.user.id,email:data.user.email,password:'',name:data.user.name,role:data.user.role||'owner'};d.users.push(u)}
@@ -9361,6 +9385,7 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.getAttribut
       api('/api/login',{method:'POST',body:{email:email,password:fd.get('password'),adminOnly:true}}).then(function(data){
         if(!data.isAdmin){err.textContent='Not a platform admin account';err.classList.remove('hidden');return}
         API_TOKEN=data.token; localStorage.setItem('bh_api_token',API_TOKEN);
+        offerSavePassword(email,String(fd.get('password')||''),data.user&&data.user.name);
         const d=db();
         let u=d.users.find(x=>x.id===data.user.id);
         if(!u){u={id:data.user.id,email:data.user.email,password:'',name:data.user.name,role:'admin'};d.users.push(u)}
@@ -9395,6 +9420,7 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.getAttribut
     if(SERVER_MODE){
       api('/api/admin/register',{method:'POST',body:{email:email,password:fd.get('password'),name:fd.get('name')||'',phone:fd.get('phone')||'',company:fd.get('company')||''}}).then(function(data){
         API_TOKEN=data.token; localStorage.setItem('bh_api_token',API_TOKEN);
+        offerSavePassword(email,String(fd.get('password')||''),String(fd.get('name')||''));
         const d=db();
         d.adminEmail=email;
         d.users.push({id:data.user.id,email:data.user.email,password:'',name:data.user.name,role:'admin'});
@@ -9448,6 +9474,7 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.getAttribut
       }
       d.users.push({id:uid(),email:email,password:password,name:name,role:'owner'});
       d.session=d.users[d.users.length-1].id;save(d);
+      offerSavePassword(email,password,name);
       try{localStorage.setItem('bh_remember',JSON.stringify({email:email}))}catch(e){}
       S.view='onboard';render();
       toast('Account saved on this device only — open online once to use on other phones');
@@ -9456,6 +9483,7 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.getAttribut
       API_TOKEN=data.token;
       try{localStorage.setItem('bh_api_token',API_TOKEN)}catch(e){}
       rememberOfflineLogin(email,password);
+      offerSavePassword(email,password,name);
       const dd=db();
       if(!dd.users.find(function(x){return x.id===data.user.id})){
         dd.users.push({id:data.user.id,email:data.user.email,password:'',name:data.user.name,role:'owner'});
@@ -9507,7 +9535,7 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.getAttribut
       if(String(password).length<8){err.textContent='Password must be at least 8 characters';err.classList.remove('hidden');return}
       if(SERVER_MODE){
         btn.disabled=true;btn.textContent='Updating…';
-        api('/api/auth/reset',{method:'POST',body:{email:email,code:code,password:password}}).then(function(){rememberOfflineLogin(email,password);
+        api('/api/auth/reset',{method:'POST',body:{email:email,code:code,password:password}}).then(function(){rememberOfflineLogin(email,password);offerSavePassword(email,password,email);
           ok.textContent='Password updated. You can log in.';ok.classList.remove('hidden');
           setTimeout(function(){S.view='login';render()},1000);
         }).catch(function(ex){err.textContent=ex.message||'Reset failed';err.classList.remove('hidden');btn.disabled=false;btn.textContent='Update password'});

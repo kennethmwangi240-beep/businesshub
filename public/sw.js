@@ -1,5 +1,5 @@
 /* MyBusinessHub offline shell — local assets first, API never cached */
-const CACHE = 'bh-offline-v39';
+const CACHE = 'bh-offline-v40';
 const PRECACHE = [
   '/',
   '/index.html',
@@ -8,6 +8,7 @@ const PRECACHE = [
   '/sw.js',
   '/vendor/tailwindcdn.js',
   '/vendor/chart.umd.min.js',
+  '/vendor/fonts/poppins-latin-800-normal.woff2',
   '/logo.jpg',
   '/logo.png',
   '/logo-mark.png',
