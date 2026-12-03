@@ -488,8 +488,10 @@ function deriveAuditFromBusinesses(businesses) {
         source: 'business'
       });
     });
+    const loggedWorkers = new Set((b.auditLogs || []).filter((e) => e && e.action === 'worker_added').map((e) => String(e.detail || '').toLowerCase()));
     (b.workers || []).forEach((w) => {
       if (!w.createdAt && !w.id) return;
+      if (loggedWorkers.has(String(w.username || '').toLowerCase())) return; // already has a real worker_added entry
       logs.push({
         id: 'wrk-' + w.id,
         at: w.createdAt || b.createdAt || new Date().toISOString(),
@@ -1789,15 +1791,25 @@ async function handleApi(req, res, pathname) {
     const derived = deriveAuditFromBusinesses(businesses);
     const q = (qparams.get('q') || '').toLowerCase();
     const bizFilter = qparams.get('businessId') || '';
-    let logs = [...(platformLogs || []), ...derived].map(redactAuditForAdmin);
-    // de-dupe by id
-    const seen = new Set();
-    logs = logs.filter((l) => {
-      const id = l.id || l.at + l.action + l.detail;
-      if (seen.has(id)) return false;
-      seen.add(id);
-      return true;
+    // A marketplace/online order is written to the platform log AND derived from the business orders: keep one.
+    const orderNums = new Map();
+    businesses.forEach((b) => orderNums.set(b.id, (b.orders || []).map((o) => o && o.number).filter(Boolean)));
+    const platformOnly = (platformLogs || []).filter((l) => {
+      if (!l || (l.action !== 'marketplace_order' && l.action !== 'online_order')) return true;
+      const nums = orderNums.get(l.businessId) || [];
+      return !nums.some((n) => String(l.detail || '').includes(n));
     });
+    // Semantic de-dupe BEFORE redaction (ref still present): same business + action + invoice/ref + user + detail + minute = one event.
+    const seen = new Set();
+    let logs = [...platformOnly, ...derived].filter((l) => {
+      const act = l.action === 'worker' ? 'worker_added' : l.action;
+      const key = [l.businessId || l.businessName || '', act, l.ref || '', String(l.user || l.clientEmail || '').toLowerCase(),
+        String(l.pub || l.detail || '').replace(/\s+/g, ' ').trim().toLowerCase(), String(l.at || '').slice(0, 16)].join('|');
+      const idKey = 'id:' + (l.id || key);
+      if (seen.has(key) || seen.has(idKey)) return false;
+      seen.add(key); seen.add(idKey);
+      return true;
+    }).map(redactAuditForAdmin);
     logs.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
     if (bizFilter) logs = logs.filter((l) => l.businessId === bizFilter);
     if (q) {

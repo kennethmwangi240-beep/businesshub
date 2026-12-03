@@ -1,3 +1,10 @@
+# Brand name, password-manager save, audit duplicates
+
+- **Business name at the top of every screen**: the owner/worker header shows the business name in Poppins ExtraBold, in the business accent colour, with a layered shadow (font is self-hosted in `public/vendor/fonts`, works offline). Login/register/admin screens show the **MyBusinessHub** wordmark in the same style.
+- **Save-password prompt (browser and installed app)**: all auth forms now use real `autocomplete` values (`username`, `current-password`, `new-password`, `one-time-code`) and call the Credential Management API (`offerSavePassword`) after a successful login, sign-up, admin login/registration, worker login and password reset.
+- **Audit log showed events twice**: marketplace/online orders were written to the platform log *and* derived from the business orders; workers were derived *and* logged as `worker_added`; the same click could log twice. The admin audit endpoint now keeps one row per event (business + action + invoice + user + detail + minute) and `pushAudit` ignores an identical event fired within 3 s.
+- Service worker cache bumped to `bh-offline-v40` so installed apps pick up the update.
+
 # Plans: only the admin renews; unrenewed plans are locked from the 4th
 
 - **No more free months.** The monthly job that pushed every active plan forward is gone. Nothing is extended automatically.
