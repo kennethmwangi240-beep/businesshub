@@ -767,7 +767,203 @@ html[data-theme="dark"] [style*="--tile"],html[data-theme="dark"] .stat-tile{col
   }
   .layout.shop-focus .pos-cart-panel{grid-column:1!important;order:2!important;position:relative!important;top:0!important;max-height:none}
 }
+
+/* ===== Glassmorphism Auth Screens ===== */
+.auth-glass-bg{
+  min-height:100vh;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:1rem;
+  background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 35%,#0e7490 70%,#134e4a 100%);
+  background-size:200% 200%;
+  animation:authGradient 18s ease infinite;
+  position:relative;
+  overflow:hidden;
+}
+.auth-glass-bg::before{
+  content:'';
+  position:absolute;
+  inset:0;
+  background:
+    radial-gradient(circle at 20% 30%,rgba(45,212,191,.18) 0%,transparent 40%),
+    radial-gradient(circle at 80% 70%,rgba(129,140,248,.2) 0%,transparent 45%),
+    radial-gradient(circle at 50% 50%,rgba(56,189,248,.08) 0%,transparent 50%);
+  pointer-events:none;
+}
+@keyframes authGradient{
+  0%{background-position:0% 50%}
+  50%{background-position:100% 50%}
+  100%{background-position:0% 50%}
+}
+.auth-glass-card{
+  width:100%;
+  max-width:28rem;
+  background:rgba(255,255,255,.12);
+  backdrop-filter:blur(20px) saturate(160%);
+  -webkit-backdrop-filter:blur(20px) saturate(160%);
+  border:1px solid rgba(255,255,255,.25);
+  border-radius:1.5rem;
+  padding:2rem;
+  box-shadow:
+    0 8px 32px rgba(0,0,0,.35),
+    inset 0 1px 0 rgba(255,255,255,.2);
+  position:relative;
+  z-index:1;
+  color:#f1f5f9;
+}
+.auth-glass-card h1{
+  color:#fff;
+  font-weight:700;
+  letter-spacing:-0.02em;
+}
+.auth-glass-card .auth-sub{
+  color:rgba(226,232,240,.75);
+  font-size:.875rem;
+  margin-top:.25rem;
+}
+.auth-glass-card label{
+  color:rgba(226,232,240,.9);
+  font-size:.875rem;
+  font-weight:500;
+}
+.auth-glass-card input[type="email"],
+.auth-glass-card input[type="text"],
+.auth-glass-card input[type="password"],
+.auth-glass-card input[type="tel"],
+.auth-glass-card .pw-wrap input{
+  background:rgba(15,23,42,.45)!important;
+  border:1px solid rgba(255,255,255,.2)!important;
+  color:#f8fafc!important;
+  border-radius:.75rem!important;
+}
+.auth-glass-card input::placeholder,
+.auth-glass-card .pw-wrap input::placeholder{
+  color:rgba(148,163,184,.8)!important;
+}
+.auth-glass-card input:focus,
+.auth-glass-card .pw-wrap input:focus{
+  outline:none;
+  border-color:rgba(45,212,191,.6)!important;
+  box-shadow:0 0 0 3px rgba(45,212,191,.2);
+}
+.auth-glass-card .eye-btn{
+  color:#94a3b8!important;
+}
+.auth-btn-primary{
+  width:100%;
+  padding:.75rem 1rem;
+  border-radius:.75rem;
+  font-weight:600;
+  color:#fff;
+  background:linear-gradient(135deg,#0d9488,#0891b2);
+  border:0;
+  box-shadow:0 4px 14px rgba(13,148,136,.4);
+  transition:transform .15s,box-shadow .15s;
+  cursor:pointer;
+}
+.auth-btn-primary:hover{
+  transform:translateY(-1px);
+  box-shadow:0 6px 20px rgba(13,148,136,.5);
+}
+.auth-btn-secondary{
+  width:100%;
+  padding:.65rem 1rem;
+  border-radius:.75rem;
+  font-weight:600;
+  font-size:.875rem;
+  color:#e2e8f0;
+  background:rgba(255,255,255,.08);
+  border:1.5px solid rgba(255,255,255,.25);
+  cursor:pointer;
+  transition:background .15s,border-color .15s;
+}
+.auth-btn-secondary:hover{
+  background:rgba(255,255,255,.14);
+  border-color:rgba(255,255,255,.4);
+}
+.auth-link{
+  color:#5eead4;
+  font-weight:500;
+  background:none;
+  border:0;
+  cursor:pointer;
+  padding:0;
+}
+.auth-link:hover{text-decoration:underline}
+.auth-back{
+  color:rgba(148,163,184,.9);
+  font-size:.75rem;
+  background:none;
+  border:0;
+  cursor:pointer;
+  padding:0;
+}
+.auth-back:hover{color:#e2e8f0}
+.auth-divider{
+  border-top:1px solid rgba(255,255,255,.12);
+  margin-top:1.5rem;
+  padding-top:1rem;
+  text-align:center;
+}
+.auth-logo-mark{
+  width:3.5rem;
+  height:3.5rem;
+  border-radius:1rem;
+  background:linear-gradient(135deg,#0d9488,#6366f1);
+  color:#fff;
+  font-weight:800;
+  font-size:1.125rem;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  box-shadow:0 8px 24px rgba(13,148,136,.35);
+  margin-bottom:.75rem;
+}
+.auth-unlock-box{
+  margin-top:1.5rem;
+  padding:1rem;
+  border-radius:1rem;
+  background:rgba(15,23,42,.4);
+  border:1px solid rgba(255,255,255,.15);
+}
+.auth-glass-card .text-red-600{color:#fca5a5!important}
+.auth-glass-card .hidden{display:none!important}
+
+/* Business name with border + shadow */
+.sb-brand-name,
+#workerMain header p[style*="font-weight:600"],
+.worker-biz-name{
+  border:1px solid rgba(255,255,255,.18)!important;
+  border-radius:8px!important;
+  padding:4px 10px!important;
+  box-shadow:0 2px 8px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.08)!important;
+  background:rgba(255,255,255,.06)!important;
+  display:inline-block!important;
+  max-width:100%;
+}
+.sidebar.sb .sb-brand-name{
+  color:#fff!important;
+  font-weight:700!important;
+}
+
+/* Worker: hide sidebar when inside shop (POS) */
+#workerLayout.shop-focus #workerSidebar{
+  display:none!important;
+  visibility:hidden!important;
+  pointer-events:none!important;
+  transform:translateX(-110%)!important;
+}
+#workerLayout.shop-focus #workerMain{
+  margin-left:0!important;
+  width:100%!important;
+  max-width:100%!important;
+}
+#workerLayout.shop-focus #workerMenuToggle{
+  display:none!important;
+}
 </style>
+
 </head>
 <body>
 <div id="root"></div>
@@ -3567,7 +3763,10 @@ function renewPlanExpiry(b){
   const cur=b.planExpiresAt?String(b.planExpiresAt).slice(0,10):'';
   let base=t;
   if(cur&&cur>t)base=addDays(cur,1);
-  b.planExpiresAt=nextBillingThird(base);
+  let next=nextBillingThird(base);
+  if(next<=t)next=nextBillingThird(addDays(next,1)); /* never end on/before today (renewing on the 3rd itself) */
+  b.planExpiresAt=next;
+  b.planLocked=false;delete b.lockedAt; /* renewal is done by the admin only, and reopens the account */
   b.billingDay=BILLING_DAY;
   return b.planExpiresAt;
 }
@@ -3575,8 +3774,7 @@ function ensurePlanAlignedToThird(b){
   if(!b||!planIsPaid(b))return b;
   const t=today();
   const cur=b.planExpiresAt?String(b.planExpiresAt).slice(0,10):'';
-  const onThird=cur&&/-03$/.test(cur);
-  if(!cur||cur<t||!onThird){
+  if(!cur){ /* only fill in a MISSING date; expired plans are never revived on the client */
     b.planExpiresAt=nextBillingThird(t);
     b.billingDay=BILLING_DAY;
   }
@@ -3665,8 +3863,16 @@ function workerUsageHtml(b){
   const full=n>=lim;
   return `<p class="text-xs mb-2 ${full?'text-amber-800 font-semibold':'text-slate-500'}">Workers: ${n} / ${lim} on the ${esc(workerPlanName(b))} plan${full?' — limit reached, upgrade to add more':''}</p>`;
 }
+/* A paid plan that was not renewed (the 3rd has passed) or was locked on the 4th: only the Plans screen is shown. */
+function planLockedOut(b){
+  if(!b||!planIsPaid(b))return false;
+  if(b.planLocked===true)return true;
+  const x=expiryInfo(b);
+  return !!(x&&x.paid&&x.expired);
+}
 function needsPlanPaywall(b){
-  return b&&!planIsPaid(b)&&trialExpired(b)&&!b.suspended;
+  if(!b||b.suspended)return false;
+  return (!planIsPaid(b)&&trialExpired(b))||planLockedOut(b);
 }
 function viewPaywall(b){
   const plans=db().plans||DEFAULT_PLANS;
@@ -3675,8 +3881,10 @@ function viewPaywall(b){
   <div class="w-full max-w-lg bg-white rounded-2xl p-6 shadow-xl">
     <div class="text-center mb-4">
       ${logoHtml(b.name,a,56)}
-      <h1 class="text-xl font-bold mt-3">Trial ended</h1>
-      <p class="text-sm text-slate-500 mt-1">${esc(b.name)} had a <b>3-day free trial</b>. Choose a plan to continue.</p>
+      ${planLockedOut(b)?`<h1 class="text-xl font-bold mt-3">Plan expired — renew to continue</h1>
+      <p class="text-sm text-slate-500 mt-1">The ${esc(planDisplayName(b))} plan for <b>${esc(b.name)}</b> was not renewed. Your data is safe. Choose a plan and pay with M-Pesa; access reopens as soon as the admin confirms your payment.</p>`:`<h1 class="text-xl font-bold mt-3">Trial ended</h1>
+      <p class="text-sm text-slate-500 mt-1">${esc(b.name)} had a <b>3-day free trial</b>. Choose a plan to continue.</p>`}
+      ${b.pendingPlan?`<p class="mt-3 text-sm rounded-xl bg-amber-50 border border-amber-200 text-amber-900 p-3">Payment submitted for <b>${esc(String(b.pendingPlan.plan||''))}</b>${b.pendingPlan.receipt?' (receipt '+esc(b.pendingPlan.receipt)+')':''} — waiting for the admin to confirm.</p>`:''}
     </div>
     <div class="space-y-3">
       ${Object.keys(plans).filter(k=>k!=='FREE').map(k=>{
@@ -3690,7 +3898,7 @@ function viewPaywall(b){
         </button>`;
       }).join('')}
     </div>
-    <p class="text-xs text-slate-400 mt-4 text-center">Pay with M-Pesa after selecting. Admin can also assign a plan.</p>
+    <p class="text-xs text-slate-400 mt-4 text-center">Pay with M-Pesa after selecting. Only the admin can activate or renew a plan, after confirming your payment.</p>
     <button type="button" id="signOut" class="mt-4 w-full py-2 text-sm text-slate-500">Log out</button>
   </div></div>`;
 }
@@ -4029,9 +4237,20 @@ function render(){
   /* keep the cursor in a search/text box across the re-draw so typing never "stops" */
   let keep=null;
   try{const ae=document.activeElement;if(ae&&ae.id&&/^(INPUT|TEXTAREA)$/.test(ae.tagName)&&/search/i.test(ae.id)){keep={id:ae.id,a:ae.selectionStart,b:ae.selectionEnd}}}catch(e){}
+  /* preserve scroll position for lists that re-render (audit log was jumping to top) */
+  let scrollKeep=null;
+  try{
+    const ids=['adminAuditList'];
+    for(let i=0;i<ids.length;i++){
+      const el=document.getElementById(ids[i]);
+      if(el&&el.scrollTop>0){scrollKeep={id:ids[i],top:el.scrollTop};break;}
+    }
+  }catch(e){}
   _renderInner();
   if(keep){try{const el=document.getElementById(keep.id);if(el){el.focus();if(keep.a!=null&&el.setSelectionRange&&el.type!=='search'||(el.type==='search'&&keep.a!=null)){try{el.setSelectionRange(keep.a,keep.b)}catch(e){}}}}catch(e){}}
+  if(scrollKeep){try{const el=document.getElementById(scrollKeep.id);if(el)el.scrollTop=scrollKeep.top}catch(e){}}
 }
+
 function _renderInner(){
   try{applyTheme(S.theme||localStorage.getItem('bh_theme')||'light')}catch(e){try{document.documentElement.setAttribute('data-theme','light')}catch(e2){}}
   const d=db();
@@ -4307,29 +4526,31 @@ function viewLanding(){
 }
 
 function viewWorkerLogin(){
-  return `<div class="min-h-screen flex items-center justify-center p-4 bg-slate-900">
-  <div class="w-full max-w-md bg-white rounded-2xl border p-8 shadow-xl">
-    <button type="button" data-go="login" class="text-xs text-slate-400 mb-4">← Owner login</button>
-    <h1 class="text-2xl font-bold text-slate-900">Worker login</h1>
-    <p class="text-sm text-slate-500 mt-1">Staff only. You cannot open the owner dashboard from here.</p>
+  return `<div class="auth-glass-bg">
+  <div class="auth-glass-card">
+    <button type="button" data-go="login" class="auth-back mb-4">← Owner login</button>
+    <div class="text-center mb-2"><div class="auth-logo-mark">BH</div></div>
+    <h1 class="text-2xl font-bold text-center">Worker login</h1>
+    <p class="auth-sub text-center">Staff only. You cannot open the owner dashboard from here.</p>
     <form id="workerLoginForm" class="mt-6 space-y-4">
       <div>
-        <label class="text-sm font-medium">Owner email</label>
+        <label>Owner email</label>
         <input name="ownerEmail" type="email" required class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="owner@business.com"/>
       </div>
       <div>
-        <label class="text-sm font-medium">Your username</label>
+        <label>Your username</label>
         <input name="username" required autocomplete="username" class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="e.g. jane"/>
       </div>
       <div>
-        <label class="text-sm font-medium">Your password</label>
+        <label>Your password</label>
         ${pwField('password','',true)}
       </div>
       <p id="workerLoginErr" class="hidden text-sm text-red-600"></p>
-      <button class="w-full py-3 rounded-xl text-white font-semibold bg-slate-900">Log in as worker</button>
+      <button type="submit" class="auth-btn-primary">Log in as worker</button>
     </form>
   </div></div>`;
 }
+
 
 /* Owner unlock is memory-only: every full page load / computer restart requires the 6-digit code again. */
 function ownerLoginUnlocked(){
@@ -4421,207 +4642,209 @@ function hasCustomOwnerSecret(){
 }
 function viewLogin(){
   const unlocked = ownerLoginUnlocked();
-  return `<div class="min-h-screen flex items-center justify-center p-4 bg-slate-50">
-  <div class="w-full max-w-md bg-white rounded-2xl border p-8 shadow-sm">
+  return `<div class="auth-glass-bg">
+  <div class="auth-glass-card">
     <div class="flex items-center justify-between mb-4">
-      <button type="button" data-go="landing" class="text-xs text-slate-400">← Back</button>
-      ${installBtn('text-xs px-3 py-1.5 rounded-lg border','Install app')}
+      <button type="button" data-go="landing" class="auth-back">← Back</button>
+      ${installBtn('text-xs px-3 py-1.5 rounded-lg border border-white/25 text-white/90 bg-white/10','Install app')}
     </div>
-    <h1 class="text-2xl font-bold">Owner log in</h1>
-    <p class="text-sm text-slate-500 mt-1">Business owners manage the full shop from this account. Use the same email and password on phone or computer — accounts are stored on the server when you use this website online.</p>
+    <div class="text-center mb-1"><div class="auth-logo-mark">BH</div></div>
+    <h1 class="text-2xl font-bold text-center">Owner log in</h1>
+    <p class="auth-sub text-center">Business owners manage the full shop from this account. Same email & password on phone or computer.</p>
     ${unlocked ? `
     <form id="loginForm" class="mt-6 space-y-4">
       <div>
-        <label class="text-sm font-medium text-slate-700">Email</label>
+        <label>Email</label>
         <input name="email" type="email" required class="w-full border rounded-xl px-3 py-2.5 mt-1"/>
       </div>
       <div>
-        <label class="text-sm font-medium text-slate-700">Password</label>
+        <label>Password</label>
         ${pwField('password','',true)}
       </div>
-      <label class="flex items-center gap-2 text-sm text-slate-600">
+      <label class="flex items-center gap-2 text-sm" style="color:rgba(226,232,240,.85)">
         <input type="checkbox" name="remember" id="rememberMe" checked/>
         Remember on this device
       </label>
       <p id="loginErr" class="hidden text-sm text-red-600"></p>
-      <button type="submit" class="w-full py-3 rounded-xl text-white font-semibold bg-teal-600">Log in as owner</button>
+      <button type="submit" class="auth-btn-primary">Log in as owner</button>
     </form>
-    <p class="text-center text-sm mt-4"><button type="button" data-go="forgot" class="text-teal-700">Forgot password?</button></p>
-    <p class="text-center text-sm mt-2 text-slate-500">No account? <button type="button" data-go="register" class="text-teal-700 font-medium">Create owner account</button></p>
+    <p class="text-center text-sm mt-4"><button type="button" data-go="forgot" class="auth-link">Forgot password?</button></p>
+    <p class="text-center text-sm mt-2" style="color:rgba(226,232,240,.7)">No account? <button type="button" data-go="register" class="auth-link">Create owner account</button></p>
     ` : `
-        <div id="ownerUnlockBox" class="mt-6 space-y-3 p-4 rounded-xl bg-slate-100 border">
-      <p class="text-sm font-semibold text-slate-800">Owner access</p>
-      <p class="text-xs text-slate-500">Enter the 6-digit owner secret to show the login form. Required every time the app starts. After login you can set your own code under Settings. Workers use Worker login below — no code needed.</p>
+    <div id="ownerUnlockBox" class="auth-unlock-box space-y-3">
+      <p class="text-sm font-semibold text-white">Owner access</p>
+      <p class="text-xs" style="color:rgba(226,232,240,.7)">Enter the 6-digit owner secret to show the login form. Required every time the app starts. After login you can set your own code under Settings. Workers use Worker login below — no code needed.</p>
       <input id="ownerUnlockCode" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]*" class="w-full border rounded-xl px-3 py-2.5 text-center text-lg tracking-widest" placeholder="••••••" autocomplete="off"/>
       <p id="ownerUnlockErr" class="hidden text-sm text-red-600"></p>
-      <p id="ownerUnlockTries" class="text-xs text-slate-500"></p>
-      <button type="button" id="ownerUnlockBtn" class="w-full py-2.5 rounded-xl border-2 border-teal-600 text-teal-700 font-semibold text-sm">Unlock owner login</button>
-      <p class="text-[11px] text-slate-400 text-center">3 attempts allowed. After that, wait 5 minutes or use the admin default from your platform admin.</p>
+      <p id="ownerUnlockTries" class="text-xs" style="color:rgba(148,163,184,.9)"></p>
+      <button type="button" id="ownerUnlockBtn" class="auth-btn-secondary">Unlock owner login</button>
+      <p class="text-[11px] text-center" style="color:rgba(148,163,184,.7)">3 attempts allowed. After that, wait 5 minutes or use the admin default from your platform admin.</p>
     </div>
     `}
-    <div class="mt-6 pt-4 border-t text-center">
-      <p class="text-xs text-slate-500 mb-2">Cashier or staff?</p>
-      <button type="button" data-go="workerLogin" class="w-full py-2.5 rounded-xl border-2 border-slate-800 text-slate-800 font-semibold text-sm">Worker login (separate)</button>
+    <div class="auth-divider">
+      <p class="text-xs mb-2" style="color:rgba(148,163,184,.9)">Cashier or staff?</p>
+      <button type="button" data-go="workerLogin" class="auth-btn-secondary">Worker login (separate)</button>
     </div>
   </div></div>`;
 }
+
 
 
 function viewRegister(){
-  return `<div class="min-h-screen flex items-center justify-center p-4"><div class="w-full max-w-md bg-white rounded-2xl border p-8 shadow-sm"><img src="/logo-mark.png" alt="MyBusinessHub" class="h-16 w-16 mx-auto mb-2 rounded-2xl object-cover shadow"/>
-  <button type="button" data-go="landing" class="text-xs text-slate-400 mb-4">← Back</button>
-  <h1 class="text-2xl font-bold">Create owner account</h1>
-  <form id="regForm" class="mt-6 space-y-4">
-    <div><label class="text-sm font-medium">Name</label><input name="name" class="w-full border rounded-xl px-3 py-2.5 mt-1"/></div>
-    <div><label class="text-sm font-medium">Email</label><input name="email" type="email" required class="w-full border rounded-xl px-3 py-2.5 mt-1"/></div>
-    <div><label class="text-sm font-medium">Password</label>${pwField('password','Min. 8 characters',true)}</div>
-    <div><label class="text-sm font-medium">Confirm</label>${pwField('password2','',true)}</div>
-    <p id="regErr" class="hidden text-sm text-red-600"></p>
-    <button class="w-full py-3 rounded-xl text-white font-semibold bg-teal-600">Create account</button>
-  </form>
-  <p class="text-center text-sm mt-4 text-slate-500"><button type="button" data-go="login" class="text-teal-700 font-medium">Log in</button></p>
+  return `<div class="auth-glass-bg">
+  <div class="auth-glass-card">
+    <button type="button" data-go="landing" class="auth-back mb-3">← Back</button>
+    <div class="text-center mb-1"><div class="auth-logo-mark">BH</div></div>
+    <h1 class="text-2xl font-bold text-center">Create owner account</h1>
+    <p class="auth-sub text-center">Start managing your business in minutes.</p>
+    <form id="regForm" class="mt-6 space-y-4">
+      <div><label>Name</label><input name="name" class="w-full border rounded-xl px-3 py-2.5 mt-1"/></div>
+      <div><label>Email</label><input name="email" type="email" required class="w-full border rounded-xl px-3 py-2.5 mt-1"/></div>
+      <div><label>Password</label>${pwField('password','Min. 8 characters',true)}</div>
+      <div><label>Confirm</label>${pwField('password2','',true)}</div>
+      <p id="regErr" class="hidden text-sm text-red-600"></p>
+      <button type="submit" class="auth-btn-primary">Create account</button>
+    </form>
+    <p class="text-center text-sm mt-4" style="color:rgba(226,232,240,.7)"><button type="button" data-go="login" class="auth-link">Log in</button></p>
   </div></div>`;
 }
+
 function viewForgot(){
-  return `<div class="min-h-screen flex items-center justify-center p-4 bg-slate-50">
-  <div class="w-full max-w-md bg-white rounded-2xl border p-8 shadow-sm">
-    <button type="button" data-go="login" class="text-xs text-slate-400 mb-4">← Back to login</button>
-    <h1 class="text-2xl font-bold">Account recovery</h1>
-    <p class="text-sm text-slate-500 mt-1">Reset your password with a one-time recovery code.</p>
+  return `<div class="auth-glass-bg">
+  <div class="auth-glass-card">
+    <button type="button" data-go="login" class="auth-back mb-4">← Back to login</button>
+    <div class="text-center mb-1"><div class="auth-logo-mark">BH</div></div>
+    <h1 class="text-2xl font-bold text-center">Account recovery</h1>
+    <p class="auth-sub text-center">Reset your password with a one-time recovery code.</p>
     <form id="forgotForm" class="mt-6 space-y-4">
       <div>
-        <label class="text-sm font-medium">Account email</label>
+        <label>Account email</label>
         <input name="email" type="email" required class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="you@email.com"/>
       </div>
       <div id="codeStep" class="hidden space-y-4">
-        <div class="bg-amber-50 border border-amber-100 rounded-xl p-3 text-sm text-amber-950">
+        <div class="rounded-xl p-3 text-sm" style="background:rgba(251,191,36,.15);border:1px solid rgba(251,191,36,.35);color:#fef3c7">
           <p class="font-medium">Your recovery code</p>
           <p id="codeDisplay" class="text-2xl font-bold tracking-widest mt-1"></p>
-          <p class="text-xs mt-1">Valid 30 minutes. It is filled in for you when it arrives.</p>
+          <p class="text-xs mt-1" style="color:rgba(254,243,199,.8)">Valid 30 minutes. It is filled in for you when it arrives.</p>
         </div>
         <div>
-          <label class="text-sm font-medium">Enter recovery code</label>
+          <label>Enter recovery code</label>
           <input name="code" inputmode="numeric" class="w-full border rounded-xl px-3 py-2.5 mt-1 tracking-widest text-center" placeholder="6-digit code"/>
         </div>
         <div>
-          <label class="text-sm font-medium">New password</label>
+          <label>New password</label>
           ${pwField('password','Min. 8 characters',false)}
         </div>
         <div>
-          <label class="text-sm font-medium">Confirm password</label>
+          <label>Confirm password</label>
           ${pwField('password2','',false)}
         </div>
       </div>
       <p id="forgotErr" class="hidden text-sm text-red-600"></p>
-      <p id="forgotOk" class="hidden text-sm text-emerald-600"></p>
-      <button type="submit" id="forgotBtn" class="w-full py-3 rounded-xl text-white font-semibold bg-teal-600">Get recovery code</button>
+      <p id="forgotOk" class="hidden text-sm" style="color:#6ee7b7"></p>
+      <button type="submit" id="forgotBtn" class="auth-btn-primary">Get recovery code</button>
     </form>
-    <p class="text-center text-sm mt-4 text-slate-500">Remembered it? <button type="button" data-go="login" class="text-teal-700 font-medium">Log in</button></p>
+    <p class="text-center text-sm mt-4" style="color:rgba(226,232,240,.7)">Remembered it? <button type="button" data-go="login" class="auth-link">Log in</button></p>
   </div></div>`;
 }
+
 
 
 function viewAdminLogin(){
-  return `<div class="min-h-screen flex items-center justify-center p-4 bg-slate-900">
-  <div class="w-full max-w-md">
-    <div class="text-center mb-6">
-      <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-teal-600 text-white font-extrabold text-lg mb-3">BH</div>
-      <h1 class="text-2xl font-bold text-white">Platform admin</h1>
-      <p class="text-sm text-slate-400 mt-1">BusinessHub Kenya · operator access only</p>
-      <div class="mt-3">${installBtn('text-xs px-3 py-1.5 rounded-lg bg-white/10 text-white border border-white/20','Install admin app')}</div>
+  return `<div class="auth-glass-bg">
+  <div class="auth-glass-card">
+    <div class="text-center mb-4">
+      <div class="auth-logo-mark">BH</div>
+      <h1 class="text-2xl font-bold">Platform admin</h1>
+      <p class="auth-sub">BusinessHub Kenya · operator access only</p>
+      <div class="mt-3">${installBtn('text-xs px-3 py-1.5 rounded-lg border border-white/25 text-white/90 bg-white/10','Install admin app')}</div>
     </div>
-    <div class="bg-white rounded-2xl border border-slate-200 p-8 shadow-xl">
-      <form id="adminLoginForm" class="space-y-4">
-        <div>
-          <label class="text-sm font-medium text-slate-700">Admin email</label>
-          <input name="email" type="email" required autocomplete="username"
-            class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="admin@businesshub.ke"/>
-        </div>
-        <div>
-          <label class="text-sm font-medium text-slate-700">Password</label>
-          ${pwField('password','',true)}
-        </div>
-        <p id="adminLoginErr" class="hidden text-sm text-red-600"></p>
-        <button type="submit" class="w-full py-3 rounded-xl text-white font-semibold bg-teal-600 hover:bg-teal-700">Log in to admin</button>
-      </form>
-      <p class="text-center text-xs text-slate-400 mt-6">
-        Not the platform owner?
-        <button type="button" data-go="login" class="text-teal-700 font-medium">Client login</button>
-      </p>
-      <p class="text-center text-xs text-slate-400 mt-2">
-        <button type="button" data-go="landing" class="hover:underline">← Back to home</button>
-      </p>
-    </div>
-    <div class="mt-4 space-y-2">
-      <p class="text-center text-xs text-slate-400">The admin account is created on the server (ADMIN_EMAIL / ADMIN_PASSWORD).</p>
-      <p class="text-center text-xs text-slate-500">
-        <button type="button" data-go="landing" class="hover:underline">← Home</button>
-      </p>
-    </div>
+    <form id="adminLoginForm" class="space-y-4">
+      <div>
+        <label>Admin email</label>
+        <input name="email" type="email" required autocomplete="username"
+          class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="admin@businesshub.ke"/>
+      </div>
+      <div>
+        <label>Password</label>
+        ${pwField('password','',true)}
+      </div>
+      <p id="adminLoginErr" class="hidden text-sm text-red-600"></p>
+      <button type="submit" class="auth-btn-primary">Log in to admin</button>
+    </form>
+    <p class="text-center text-xs mt-6" style="color:rgba(148,163,184,.9)">
+      Not the platform owner?
+      <button type="button" data-go="login" class="auth-link">Client login</button>
+    </p>
+    <p class="text-center text-xs mt-2" style="color:rgba(148,163,184,.8)">
+      <button type="button" data-go="landing" class="auth-back">← Back to home</button>
+    </p>
+    <p class="text-center text-[11px] mt-4" style="color:rgba(148,163,184,.65)">Admin account is created on the server (ADMIN_EMAIL / ADMIN_PASSWORD).</p>
   </div></div>`;
 }
+
 
 function viewAdminRegister(){
   const d=db();
   const hasAdmin=(d.users||[]).some(x=>x.role==='admin'||x.email===(d.adminEmail||'admin@businesshub.ke'));
   if(hasAdmin){
-    return `<div class="min-h-screen flex items-center justify-center p-4 bg-slate-900">
-      <div class="w-full max-w-md bg-white rounded-2xl border p-8 text-center shadow-xl">
+    return `<div class="auth-glass-bg">
+      <div class="auth-glass-card text-center">
+        <div class="auth-logo-mark mx-auto">BH</div>
         <h1 class="text-xl font-bold">Admin already exists</h1>
-        <p class="text-sm text-slate-500 mt-2">A platform admin account is already registered on this device. Log in with that email and password.</p>
-        <button type="button" data-go="adminLogin" class="mt-6 w-full py-3 rounded-xl text-white font-semibold bg-teal-600">Go to admin login</button>
-        <button type="button" data-go="landing" class="mt-3 w-full py-2 text-sm text-slate-500">← Home</button>
+        <p class="auth-sub mt-2">A platform admin account is already registered on this device. Log in with that email and password.</p>
+        <button type="button" data-go="adminLogin" class="auth-btn-primary mt-6">Go to admin login</button>
+        <button type="button" data-go="landing" class="auth-back mt-3 block w-full">← Home</button>
       </div></div>`;
   }
-  return `<div class="min-h-screen flex items-center justify-center p-4 bg-slate-900">
-  <div class="w-full max-w-lg">
-    <div class="text-center mb-6">
-      <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-teal-600 text-white font-extrabold text-lg mb-3">BH</div>
-      <h1 class="text-2xl font-bold text-white">Admin registration</h1>
-      <p class="text-sm text-slate-400 mt-1">Create the only platform owner account for BusinessHub Kenya</p>
+  return `<div class="auth-glass-bg">
+  <div class="auth-glass-card" style="max-width:32rem">
+    <div class="text-center mb-4">
+      <div class="auth-logo-mark">BH</div>
+      <h1 class="text-2xl font-bold">Admin registration</h1>
+      <p class="auth-sub">Create the only platform owner account for BusinessHub Kenya</p>
     </div>
-    <div class="bg-white rounded-2xl border border-slate-200 p-8 shadow-xl">
-      <form id="adminRegForm" class="space-y-4 text-sm">
+    <form id="adminRegForm" class="space-y-4 text-sm">
+      <div>
+        <label>Full name</label>
+        <input name="name" required class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="Your full name"/>
+      </div>
+      <div>
+        <label>Admin email</label>
+        <input name="email" type="email" required class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="admin@businesshub.ke"/>
+        <p class="text-xs mt-1" style="color:rgba(148,163,184,.8)">This email is used only for platform admin login — not client shops.</p>
+      </div>
+      <div>
+        <label>Phone</label>
+        <input name="phone" class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="07xx xxx xxx"/>
+      </div>
+      <div>
+        <label>Company / platform name</label>
+        <input name="company" class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="BusinessHub Kenya" value="BusinessHub Kenya"/>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
         <div>
-          <label class="font-medium text-slate-700">Full name</label>
-          <input name="name" required class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="Your full name"/>
+          <label>Password</label>
+          ${pwField('password','Min. 6 characters',true)}
         </div>
         <div>
-          <label class="font-medium text-slate-700">Admin email</label>
-          <input name="email" type="email" required class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="admin@businesshub.ke"/>
-          <p class="text-xs text-slate-400 mt-1">This email is used only for platform admin login — not client shops.</p>
+          <label>Confirm password</label>
+          ${pwField('password2','',true)}
         </div>
-        <div>
-          <label class="font-medium text-slate-700">Phone</label>
-          <input name="phone" class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="07xx xxx xxx"/>
-        </div>
-        <div>
-          <label class="font-medium text-slate-700">Company / platform name</label>
-          <input name="company" class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="BusinessHub Kenya" value="BusinessHub Kenya"/>
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="font-medium text-slate-700">Password</label>
-            ${pwField('password','Min. 6 characters',true)}
-          </div>
-          <div>
-            <label class="font-medium text-slate-700">Confirm password</label>
-            ${pwField('password2','',true)}
-          </div>
-        </div>
-        <p id="adminRegErr" class="hidden text-sm text-red-600"></p>
-        <button type="submit" class="w-full py-3 rounded-xl text-white font-semibold bg-teal-600 hover:bg-teal-700">Create admin account</button>
-      </form>
-      <p class="text-center text-sm mt-5 text-slate-500">
-        Already registered?
-        <button type="button" data-go="adminLogin" class="text-teal-700 font-medium">Admin login</button>
-      </p>
-      <p class="text-center text-xs text-slate-400 mt-2">
-        <button type="button" data-go="landing" class="hover:underline">← Back to home</button>
-      </p>
-    </div>
+      </div>
+      <p id="adminRegErr" class="hidden text-sm text-red-600"></p>
+      <button type="submit" class="auth-btn-primary">Create admin account</button>
+    </form>
+    <p class="text-center text-sm mt-5" style="color:rgba(226,232,240,.7)">
+      Already registered?
+      <button type="button" data-go="adminLogin" class="auth-link">Admin login</button>
+    </p>
+    <p class="text-center text-xs mt-2">
+      <button type="button" data-go="landing" class="auth-back">← Back to home</button>
+    </p>
   </div></div>`;
 }
+
 
 
 function viewShopModePick(){
@@ -4700,6 +4923,12 @@ function viewWorkerApp(){
   if(!cw){S.view='workerLogin';return viewWorkerLogin()}
   const d=db();
   if(d.session){clearWorkerSession();S.view='app';return viewApp()}
+  if(needsPlanPaywall(cw.business)){
+    return `<div class="min-h-screen flex items-center justify-center p-6 bg-slate-50"><div class="bg-white rounded-2xl border p-8 max-w-md text-center">
+      <h1 class="text-xl font-bold text-amber-800">Plan expired</h1>
+      <p class="text-sm text-slate-600 mt-2">${esc(cw.business.name)}'s plan has not been renewed. Ask the owner to renew it under Plans.</p>
+      <button type="button" id="signOut" class="mt-6 px-5 py-2.5 rounded-xl border">Log out</button></div></div>`;
+  }
   const b=cw.business;const w=cw.worker;const a=b.color||'#0f172a';
   d.currentBizId=b.id;save(d);
   const perms=Object.assign({dashboard:true,shop:true,invoices:true},w.permissions||{});
@@ -4770,12 +4999,13 @@ function viewWorkerApp(){
       </div>
     </div>`;
   const sideNav=menuAll.map(([k,l])=>`<button type="button" data-nav="${k}" data-worker-nav="${k}" class="w-nav ${S.appView===k?'active':''}">${esc(l)}</button>`).join('');
-  return `<div id="workerLayout">
+  const shopFocus=S.appView==='shop'?' shop-focus':'';
+  return `<div id="workerLayout" class="${shopFocus.trim()}">
     <aside id="workerSidebar" class="${S.workerMenuOpen?'open':''}">
       <div style="padding:16px;border-bottom:1px solid rgba(255,255,255,.1)">
         <p style="font-weight:700;font-size:14px;margin:0">Worker menu</p>
         <p style="font-size:12px;color:#94a3b8;margin:4px 0 0;overflow:hidden;text-overflow:ellipsis">${esc(w.firstName||w.name||'')}</p>
-        <p style="font-size:11px;color:#64748b;margin:2px 0 0">${esc(b.name)}</p>
+        <p class="worker-biz-name" style="font-size:11px;color:#e2e8f0;margin:6px 0 0">${esc(b.name)}</p>
       </div>
       <nav style="flex:1;padding:8px 0;overflow-y:auto">${sideNav||'<p style="padding:12px;font-size:12px;color:#94a3b8">No sections authorised</p>'}</nav>
       <button type="button" id="workerSignOut" style="margin:12px;padding:10px;border:0;border-radius:8px;background:rgba(255,255,255,.1);color:#fff;cursor:pointer;font-size:13px">Log out</button>
@@ -4785,7 +5015,7 @@ function viewWorkerApp(){
         <div style="display:flex;align-items:center;gap:8px;min-width:0">
           <button type="button" id="workerMenuToggle" style="padding:6px 10px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;cursor:pointer">☰</button>
           <button type="button" id="workerBackBtn" style="padding:6px 12px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;cursor:pointer;font-size:13px">← Back</button>
-          <p style="font-weight:600;font-size:14px;margin:0;overflow:hidden;text-overflow:ellipsis">${esc(b.name)}</p>
+          <p class="worker-biz-name" style="font-weight:600;font-size:14px;margin:0;overflow:hidden;text-overflow:ellipsis;color:#0f172a;background:rgba(15,23,42,.04)!important;border-color:#e2e8f0!important;box-shadow:0 1px 4px rgba(0,0,0,.08)!important">${esc(b.name)}</p>
         </div>
         <button type="button" id="workerSignOut2" style="border:0;background:transparent;color:#64748b;font-size:12px;cursor:pointer">Log out</button>
       </header>
@@ -4793,6 +5023,7 @@ function viewWorkerApp(){
     </div>
   </div>`;
 }
+
 
 
 
@@ -7944,7 +8175,7 @@ function viewAdmin(){
           <span class="font-medium">${esc(b.name)}</span>
           <span class="text-slate-500 text-xs">${esc(owner&&owner.email)||'—'}</span>
           ${adPill(plans[b.plan||'FREE']?plans[b.plan||'FREE'].name:(b.plan||'FREE'),adPlanColor(b.plan||'FREE',i))}
-          ${adPill(b.suspended?'Suspended':'Active',b.suspended?'#d97706':'#059669')}
+          ${adPill(b.suspended?'Suspended':(planLockedOut(b)?'Locked · plan expired':'Active'),b.suspended?'#d97706':(planLockedOut(b)?'#dc2626':'#059669'))}
         </div>`;
       }).join('')||'<p class="text-sm text-slate-400">No client businesses yet</p>'}
     </div>`;
@@ -8006,10 +8237,10 @@ function viewAdmin(){
             </select></td>
             <td class="px-4 py-3 text-xs ${ex.expired?'text-red-600 font-semibold':(ex.alert?'text-amber-700 font-semibold':'text-slate-600')}">${esc(trialLabel)}<br/><span class="text-slate-400">${esc(ex.date||'')} 23:59</span></td>
             <td class="px-4 py-3">
-              <button type="button" data-toggle-suspend="${b.id}" class="text-xs px-2 py-1 rounded-lg border ${b.suspended?'bg-amber-50 text-amber-800 border-amber-200':'bg-emerald-50 text-emerald-800 border-emerald-200'}">${b.suspended?'Suspended':'Active'}</button>
+              <button type="button" data-toggle-suspend="${b.id}" class="text-xs px-2 py-1 rounded-lg border ${b.suspended?'bg-amber-50 text-amber-800 border-amber-200':(planLockedOut(b)?'bg-red-50 text-red-800 border-red-200':'bg-emerald-50 text-emerald-800 border-emerald-200')}">${b.suspended?'Suspended':(planLockedOut(b)?'Locked · plan expired':'Active')}</button>
             </td>
             <td class="px-4 py-3 space-x-1">
-              ${planIsPaid(b)?`<button type="button" data-extend-plan="${b.id}" class="text-xs ad-text ad-border border px-2 py-1 rounded-lg">+30 days</button>`:`<button type="button" data-extend-trial="${b.id}" class="text-xs ad-text ad-border border px-2 py-1 rounded-lg">+3 days trial</button>`}
+              ${planIsPaid(b)?`<button type="button" data-extend-plan="${b.id}" class="text-xs ${planLockedOut(b)?'text-white bg-red-600 border-red-600':'ad-text ad-border'} border px-2 py-1 rounded-lg">Renew plan</button>`:`<button type="button" data-extend-trial="${b.id}" class="text-xs ad-text ad-border border px-2 py-1 rounded-lg">+3 days trial</button>`}
               <button type="button" data-reset-pin="${b.id}" class="text-xs text-amber-800 border border-amber-200 px-2 py-1 rounded-lg">Reset PIN</button>
               <button type="button" data-delete-biz="${b.id}" class="text-xs text-red-700 border border-red-200 px-2 py-1 rounded-lg">Delete</button>
             </td>
@@ -8174,11 +8405,29 @@ function viewAdmin(){
     const safe=function(l){const o=Object.assign({},l);const pub=o.pub;delete o.ref;delete o.amount;delete o.pub;o.detail=SALES_ACT[l.action]?scrub(pub||(l.id&&String(l.id).indexOf('lord-')===0?l.detail:'')):scrub(l.detail);return o};
     const serverLogs=S.adminAuditLogs||[];
     const platformLocal=d.auditLogs||[];
-    let logs=[].concat(serverLogs,platformLocal,localDerived).map(safe);
+    /* Server /api/admin/audit already returns platform + derived business rows.
+       Concatenating localDerived on top caused every line to appear twice. */
+    let logs;
+    if(serverLogs.length){
+      logs=serverLogs.slice().map(safe);
+    }else{
+      logs=[].concat(platformLocal,localDerived).map(safe);
+    }
+    const fp=function(l){
+      const at=String(l.at||'').slice(0,16); // minute precision
+      const det=String(l.detail||'').replace(/\s+/g,' ').trim().toLowerCase();
+      const bid=String(l.businessId||l.businessName||'');
+      const act=String(l.action||'');
+      const uid=String(l.user||l.clientEmail||'');
+      // Prefer real id when present and not a local prefix clone
+      const rid=String(l.id||'');
+      if(rid&&rid.indexOf('lbl-')!==0&&rid.indexOf('lord-')!==0) return 'id:'+rid;
+      return [act,at,bid,det,uid].join('|');
+    };
     const seen={};
     logs=logs.filter(function(l){
-      const id=String(l.id||'')+String(l.at||'')+String(l.action||'')+String(l.detail||'');
-      if(seen[id])return false;seen[id]=1;return true;
+      const k=fp(l);
+      if(seen[k])return false;seen[k]=1;return true;
     });
     logs.sort(function(a,b){return String(b.at||'').localeCompare(String(a.at||''))});
     const AUD={
@@ -8206,7 +8455,7 @@ function viewAdmin(){
         <input id="adminAuditSearch" value="${esc(S.adminAuditQ||'')}" placeholder="Search action, client, business, detail…" class="border rounded-xl px-3 py-2 text-sm flex-1 min-w-[180px]"/>
         <span class="text-xs text-slate-500 self-center">${logs.length} shown · ${bizNames.length} businesses</span>
       </div>
-      <div class="text-sm max-h-[70vh] overflow-y-auto divide-y">
+      <div id="adminAuditList" class="text-sm max-h-[70vh] overflow-y-auto divide-y">
         ${logs.slice(0,500).map(l=>{const a=aud(l.action);return `<div class="py-2.5 flex flex-wrap items-center gap-x-2 gap-y-1">
           <span class="text-xs text-slate-500 whitespace-nowrap">${esc(keDT(l.at,true))}</span>
           <span class="text-xs font-semibold px-2 py-0.5 rounded-full" style="color:${a.c};background:color-mix(in srgb,${a.c} 16%,transparent);border:1px solid color-mix(in srgb,${a.c} 40%,transparent)">${esc(a.label)}</span>
@@ -8219,6 +8468,7 @@ function viewAdmin(){
       </div>
     </div>`;
   }
+
   else if(tab==='tickets'){
     const tickets=(d.supportTickets||[]).slice().reverse();
     body=`<div class="bg-white rounded-2xl border p-6 max-w-3xl">
@@ -9864,7 +10114,7 @@ render();
           }).catch(function(e){alert(String(e.message||e))});
           return;
         }
-        b.plan=plan;b.planPaidAt=today();renewPlanExpiry(b);b.planReceipt=code;saveBiz(b);toast(p.name+' plan activated');render();
+        b.pendingPlan={plan:plan,receipt:String(code||''),phone:phone,at:new Date().toISOString()};saveBiz(b);alert('Payment submitted ('+(code||'no code')+'). Your '+p.name+' plan is activated as soon as the admin confirms the payment.');render();
       }});
     }).catch(e=>alert(String(e.message||e)));
   });
@@ -10969,6 +11219,7 @@ render();
     const id=btn.getAttribute('data-extend-plan');
     const d=db();const b=d.businesses.find(x=>x.id===id);
     if(!b)return;
+    if(!confirm('Renew the plan for '+(b.name||'this business')+'? Only do this after you have confirmed their payment.'))return;
     const ends=renewPlanExpiry(b);save(d);
     if(SERVER_MODE){
       api('/api/businesses/'+id,{method:'PUT',body:{planExpiresAt:ends}}).then(function(){
