@@ -541,7 +541,7 @@ function calcCommission(cfg, plan, subtotal, deliveryFee) {
 function money2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
 
 // Fields a business owner may never set themselves
-const OWNER_LOCKED = ['id', 'ownerId', 'suspended', 'trialEndsAt', 'trialExtended', 'plan', 'planPaidAt', 'planReceipt', 'pendingPlan', 'createdAt', 'planExpiresAt', 'expiryNotified'];
+const OWNER_LOCKED = ['id', 'ownerId', 'suspended', 'trialEndsAt', 'trialExtended', 'plan', 'planPaidAt', 'planReceipt', 'pendingPlan', 'createdAt', 'planExpiresAt', 'expiryNotified', 'planLocked', 'lockedAt'];
 const PUBLIC_PRODUCT_FIELDS = ['id', 'name', 'sub', 'category', 'sourceCat', 'unit', 'packQty', 'packUnit', 'price', 'stock', 'image', 'sku', 'barcode'];
 const publicProduct = (p) => { const o = {}; PUBLIC_PRODUCT_FIELDS.forEach((k) => { if (p[k] !== undefined) o[k] = p[k]; }); return o; };
 const HEAVY = ['orders', 'customers', 'quotations', 'expenses', 'purchases', 'cart'];
@@ -561,7 +561,7 @@ function productMatchKey(p) {
   return slugify(norm + (pack ? ' ' + pack : '') + (unit ? ' ' + unit : ''));
 }
 function marketStatus(b) {
-  if (!b || b.suspended) return 'disabled';
+  if (!b || b.suspended || planBlocked(b)) return 'disabled';
   const m = b.marketplace || {};
   if (m.status === 'unavailable') return 'unavailable';
   if (m.status === 'disabled' || m.enabled === false) return 'disabled';
@@ -839,7 +839,7 @@ const bizOut = (r) => ({ ...r.data, id: r.id, ownerId: r.owner_id, timezone: KE_
 
 function emptyBiz(ownerId, extra) {
   const clean = { ...(extra || {}) };
-  ['id', 'ownerId', 'plan', 'suspended', 'trialEndsAt', 'trialExtended', 'planPaidAt', 'planReceipt', 'createdAt', 'planExpiresAt', 'expiryNotified'].forEach((k) => delete clean[k]);
+  ['id', 'ownerId', 'plan', 'suspended', 'trialEndsAt', 'trialExtended', 'planPaidAt', 'planReceipt', 'createdAt', 'planExpiresAt', 'expiryNotified', 'planLocked', 'lockedAt'].forEach((k) => delete clean[k]);
   return {
     id: uid(), ownerId, name: '', phone: '', address: '', payinfo: '', currency: 'KES', categories: [],
     categoryLabel: '', color: '#0d9488', salesPin: '', onlineStore: true, products: [], cart: [], orders: [],
@@ -903,10 +903,21 @@ function renewToBillingThird(b) {
     // step one day past current expiry so nextBillingThird advances a full cycle when cur is already a 3rd
     base = addDays(cur, 1);
   }
-  b.planExpiresAt = nextBillingThird(base);
+  let next = nextBillingThird(base);
+  // Never end on/before today (e.g. renewing on the 3rd itself): roll on to the following 3rd
+  if (next <= t) next = nextBillingThird(addDays(next, 1));
+  b.planExpiresAt = next;
   b.billingDay = BILLING_DAY;
+  b.planLocked = false; delete b.lockedAt; // renewed by the admin -> account reopens
   return b.planExpiresAt;
 }
+
+/** Paid plan that has run out (it is valid until the END of planExpiresAt, Kenya time) */
+function planOverdue(b) {
+  return !!(b && b.plan && b.plan !== 'FREE' && b.planExpiresAt && String(b.planExpiresAt).slice(0, 10) < today());
+}
+/** Locked = the job locked it, or its paid plan has already run out. Locked clients only see the Plans screen. */
+function planBlocked(b) { return !!(b && (b.planLocked === true || planOverdue(b))); }
 
 function expiryOf(b) { // { kind, date } - the plan runs until the END of that day (Kenya time)
   const paid = b.plan && b.plan !== 'FREE';
@@ -914,35 +925,23 @@ function expiryOf(b) { // { kind, date } - the plan runs until the END of that d
   return date ? { kind: paid ? 'plan' : 'trial', date: String(date).slice(0, 10) } : null;
 }
 
-// Existing paid clients: set/align planExpiresAt to the upcoming 3rd so remaining days = days until the 3rd.
+// Existing paid clients with NO expiry date get the upcoming 3rd. Expired plans are NEVER revived here
+// (only the admin can renew a plan, after payment is confirmed).
 async function migratePlanExpiry() {
-  const rows = (await pool.query("SELECT id FROM businesses WHERE COALESCE(data->>'plan','FREE')<>'FREE'")).rows;
+  const rows = (await pool.query("SELECT id FROM businesses WHERE COALESCE(data->>'plan','FREE')<>'FREE' AND COALESCE(data->>'planExpiresAt','')=''")).rows;
   let n = 0;
   for (const r of rows) {
     await withBiz(r.id, async (b) => {
-      if (!b.plan || b.plan === 'FREE') return { status: 200, body: {} };
-      const t = today();
-      const cur = b.planExpiresAt ? String(b.planExpiresAt).slice(0, 10) : '';
-      const target = nextBillingThird(t);
-      // No expiry yet, or expiry not on a 3rd, or expiry already past → align to upcoming 3rd
-      const onThird = cur && /\d{4}-\d{2}-03$/.test(cur);
-      if (!cur || cur < t || !onThird) {
-        // Keep a future expiry that is already on a 3rd; otherwise set to next 3rd
-        if (cur && cur > t && onThird) {
-          b.billingDay = BILLING_DAY;
-          return { status: 200, body: {} };
-        }
-        b.planExpiresAt = target;
-        b.billingDay = BILLING_DAY;
-        n++;
-        return { save: b, status: 200, body: {} };
-      }
+      if (!b.plan || b.plan === 'FREE' || b.planExpiresAt) return { status: 200, body: {} };
+      b.planExpiresAt = nextBillingThird(today());
       b.billingDay = BILLING_DAY;
-      return { status: 200, body: {} };
+      n++;
+      return { save: b, status: 200, body: {} };
     });
   }
-  if (n) console.log('[plans] aligned', n, 'existing paid business(es) to billing day the 3rd; remaining days until next 3rd =', daysUntilBillingThird(today()));
+  if (n) console.log('[plans] gave', n, 'paid business(es) without an expiry date the upcoming billing 3rd');
 }
+
 // Daily: email owners (only if SMTP is set up) when a plan/trial is 7, 3 or 1 day(s) from its end, and once when it has ended.
 async function runExpiryReminders() {
   if (!MAIL_ON) return;
@@ -977,35 +976,26 @@ async function runExpiryReminders() {
 }
 
 
-/** Algorithm 10.1 support: on the 3rd of every month, refresh plan windows for paid businesses
- *  (extend by one billing period if currently active) and write a platform audit entry. */
-async function runMonthlyPlanUpgrade() {
-  // Kenya calendar day (TZ is Africa/Nairobi on this process)
-  const t = today();
-  const day = Number(String(t).slice(8, 10));
-  const key = `monthlyUpgrade:${String(t).slice(0, 7)}`;
-  const done = await getCfg(key, null);
-  if (done) return;
-  if (day !== BILLING_DAY) return;
+/** From the 4th (the day after the billing 3rd) every paid plan that has NOT been renewed by the admin is locked.
+ *  Nothing is extended automatically any more: only the admin renews a plan, after confirming payment.
+ *  Locked clients keep all their data; they only see the Plans screen so they can pay and wait for the admin. */
+async function runPlanLock() {
+  const rows = (await pool.query("SELECT id FROM businesses WHERE COALESCE(data->>'plan','FREE')<>'FREE' AND COALESCE(data->>'planLocked','false')<>'true' AND COALESCE(data->>'planExpiresAt','')<>'' AND (data->>'planExpiresAt') < $1", [today()])).rows;
   let n = 0;
-  const rows = (await pool.query("SELECT id FROM businesses")).rows;
   for (const r of rows) {
     await withBiz(r.id, async (b) => {
-      if (!b.plan || b.plan === 'FREE' || b.suspended) return { status: 200, body: {} };
-      try {
-        // On the 3rd: roll every active paid plan forward to next month's 3rd
-        renewToBillingThird(b);
-        b.lastMonthlyUpgrade = t;
-        n++;
-        return { save: b, status: 200, body: {} };
-      } catch (e) {
-        return { status: 200, body: {} };
-      }
+      if (!planOverdue(b) || b.planLocked === true) return { status: 200, body: {} };
+      b.planLocked = true;
+      b.lockedAt = new Date().toISOString();
+      n++;
+      return { save: b, status: 200, body: {} };
     });
   }
-  await setCfg(key, { at: new Date().toISOString(), upgraded: n, billingDay: BILLING_DAY });
-  await appendPlatformAudit({ action: 'monthly_plan_upgrade', detail: `Upgraded ${n} businesses on the 3rd (next cycle)`, at: new Date().toISOString() });
-  console.log('Monthly plan upgrade applied to', n, 'businesses (aligned to the 3rd)');
+  if (n) {
+    await appendPlatformAudit({ action: 'plan_lock', detail: `Locked ${n} business(es) whose plan was not renewed`, at: new Date().toISOString() });
+    console.log('Plan lock: locked', n, 'business(es) with an unrenewed plan');
+  }
+  return n;
 }
 
 
@@ -1448,6 +1438,7 @@ async function handleApi(req, res, pathname) {
           ['plan', 'suspended', 'trialEndsAt', 'trialExtended', 'name', 'salesPin', 'pinLocked', 'pinFails', 'pinLockedAt'].forEach((k) => { if (body[k] !== undefined) nb[k] = body[k]; });
           if (body.rejectPendingPlan) nb.pendingPlan = null;
           if (typeof body.planExpiresAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.planExpiresAt)) nb.planExpiresAt = body.planExpiresAt;
+          if (nb.planExpiresAt && String(nb.planExpiresAt).slice(0, 10) >= today()) { nb.planLocked = false; delete nb.lockedAt; }
           if (body.plan && body.plan !== 'FREE') {
             // new plan / confirmed payment → align expiry to the billing 3rd (remaining days = days until that 3rd)
             if (!(typeof body.planExpiresAt === 'string') && (b.plan !== body.plan || b.pendingPlan || !b.planExpiresAt)) {
@@ -1595,6 +1586,8 @@ async function handleApi(req, res, pathname) {
               b.data->>'name' AS name,
               b.data->>'plan' AS plan,
               b.data->>'suspended' AS suspended,
+              b.data->>'planLocked' AS "planLocked",
+              b.data->>'planExpiresAt' AS "planExpiresAt",
               b.data->>'createdAt' AS "createdAt",
               b.data->>'trialEndsAt' AS "trialEndsAt",
               b.data->'onlineStore' AS "onlineStore",
@@ -1624,6 +1617,8 @@ async function handleApi(req, res, pathname) {
           ownerId: b.owner_id,
           plan: b.plan || 'FREE',
           suspended: b.suspended === true || b.suspended === 'true',
+          planLocked: b.planLocked === true || b.planLocked === 'true',
+          planExpiresAt: b.planExpiresAt || null,
           createdAt,
           trialEndsAt: b.trialEndsAt,
           onlineStore: b.onlineStore !== false && b.onlineStore !== 'false',
@@ -1766,6 +1761,13 @@ async function handleApi(req, res, pathname) {
     await pool.query('UPDATE users SET password_hash=$2 WHERE id=$1', [res2.userId, await hashPassword(password)]);
     await pool.query('DELETE FROM sessions WHERE user_id=$1', [res2.userId]);
     return json(res, 200, { ok: true, message: 'Password updated' });
+  }
+
+  if (pathname === '/api/admin/plans/lock-expired' && method === 'POST') {
+    const u = await authUser(req);
+    if (!u || !isAdmin(u)) return json(res, 403, { error: 'Forbidden' });
+    const locked = await runPlanLock();
+    return json(res, 200, { ok: true, locked });
   }
 
   if (pathname === '/api/admin/audit' && method === 'GET') {
@@ -2058,7 +2060,7 @@ async function handleApi(req, res, pathname) {
   if (pathname === '/api/public/shops' && method === 'GET') {
     const r = await pool.query(`SELECT id, owner_id, data - 'orders' - 'customers' - 'quotations' - 'expenses' - 'purchases' - 'cart' AS data FROM businesses`);
     const shops = r.rows.map(bizOut)
-      .filter((b) => b.onlineStore !== false && b.name && !b.suspended)
+      .filter((b) => b.onlineStore !== false && b.name && !b.suspended && !planBlocked(b))
       .map((b) => ({
         id: b.id, name: b.name, color: b.color, phone: b.phone, address: b.address, categoryLabel: b.categoryLabel,
         productCount: (b.products || []).filter((p) => p.active !== false && (p.stock || 0) > 0).length
@@ -2070,7 +2072,7 @@ async function handleApi(req, res, pathname) {
   if (shopMatch && method === 'GET') {
     const r = await pool.query(`SELECT id, owner_id, data - 'orders' - 'customers' - 'quotations' - 'expenses' - 'purchases' - 'cart' AS data FROM businesses WHERE id=$1`, [shopMatch[1]]);
     const b = r.rows[0] && bizOut(r.rows[0]);
-    if (!b || b.onlineStore === false || b.suspended) return json(res, 404, { error: 'Shop not found' });
+    if (!b || b.onlineStore === false || b.suspended || planBlocked(b)) return json(res, 404, { error: 'Shop not found' });
     return json(res, 200, {
       shop: {
         id: b.id, name: b.name, color: b.color, phone: b.phone, address: b.address, categoryLabel: b.categoryLabel,
@@ -2087,7 +2089,7 @@ async function handleApi(req, res, pathname) {
     const items = Array.isArray(body.items) ? body.items : [];
     if (!items.length || items.length > 50) return json(res, 400, { error: 'Order needs 1–50 items' });
     const out = await withBiz(orderMatch[1], async (b) => {
-      if (b.onlineStore === false || b.suspended) return { status: 404, body: { error: 'Shop not found' } };
+      if (b.onlineStore === false || b.suspended || planBlocked(b)) return { status: 404, body: { error: 'Shop not found' } };
       const products = b.products || [];
       let total = 0;
       const lines = [];
@@ -2669,8 +2671,8 @@ async function runScheduledBusinessBackups() {
 function startAutoBackupScheduler() {
   setTimeout(() => { runExpiryReminders().catch((e) => console.warn('expiry reminders', e.message)); }, 40000);
   setInterval(() => { runExpiryReminders().catch((e) => console.warn('expiry reminders', e.message)); }, 6 * 60 * 60 * 1000);
-  setTimeout(() => { runMonthlyPlanUpgrade().catch((e) => console.warn('monthly upgrade', e.message)); }, 50000);
-  setInterval(() => { runMonthlyPlanUpgrade().catch((e) => console.warn('monthly upgrade', e.message)); }, 6 * 60 * 60 * 1000);
+  setTimeout(() => { runPlanLock().catch((e) => console.warn('plan lock', e.message)); }, 15000);
+  setInterval(() => { runPlanLock().catch((e) => console.warn('plan lock', e.message)); }, 60 * 60 * 1000);
   setTimeout(() => { runScheduledBusinessBackups().catch(() => {}); }, 20000);
   setInterval(() => { runScheduledBusinessBackups().catch(() => {}); }, 6 * 60 * 60 * 1000);
 }

@@ -1,3 +1,16 @@
+# Plans: only the admin renews; unrenewed plans are locked from the 4th
+
+- **No more free months.** The monthly job that pushed every active plan forward is gone. Nothing is extended automatically.
+- **Only the admin renews**, after confirming payment (admin plan change, or the Renew plan button in Admin > Businesses).
+  Owners can only *submit* a payment (plan request); they cannot change plan, expiry or lock fields (also in local/no-server mode).
+- **From the 4th** a paid plan is valid until the end of the 3rd. After that, `runPlanLock` (runs 15 s after start, then hourly)
+  sets `planLocked` on every paid business that was not renewed. Locked clients (owner and workers) only see the Plans screen to
+  pay and wait for the admin; their online shop/marketplace listing is hidden. **No data is deleted or changed**; renewing reopens it.
+  Admin sees "Locked - plan expired" and a red Renew plan button; `POST /api/admin/plans/lock-expired` runs the lock on demand.
+- **Restarts never revive expired plans.** Startup migration only fills in a *missing* expiry date (server and client).
+- Fix: renewing on the 3rd itself no longer ends the plan the same day (rolls to next month's 3rd).
+- `tests/api-smoke.js`: expiry tests updated to the 3rd-aligned rule + 11 new lock/renew tests.
+
 # Plan billing on the 3rd — remaining days for existing clients
 
 - Paid plans align to the **3rd of each month** (Kenya calendar).

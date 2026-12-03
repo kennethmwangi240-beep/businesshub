@@ -98,13 +98,28 @@ r=await f('POST','/api/logout',null,T1b);ok('logout',r.s===200);r=await f('GET',
 {
   const kt=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
   const plus=(d,n)=>{const x=new Date(d+'T12:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)};
+  // billing is aligned to the 3rd: expiry = next 3rd that is after today (on the 3rd itself -> next month's 3rd)
+  const third=()=>{const t=kt();let [y,m,d]=t.split('-').map(Number);if(d>=3){m++;if(m>12){m=1;y++}}return y+'-'+String(m).padStart(2,'0')+'-03'};
   r=await f('POST','/api/register',{email:'expiry1@test.com',password:'password1'});const TE=r.j.token,UE=r.j.user.id;
   r=await f('POST','/api/businesses',{name:'Expiry Shop'},TE);const EB=r.j.business.id;
   ok('expiry: new business is a trial with no plan expiry',r.j.business.trialEndsAt===plus(kt(),3)&&!r.j.business.planExpiresAt,r.j.business);
-  r=await f('PUT','/api/businesses/'+EB,{plan:'PRO'},A);ok('expiry: admin activates plan -> expires in 30 days',r.j.business.planExpiresAt===plus(kt(),30),r.j.business.planExpiresAt);
-  r=await f('PUT','/api/businesses/'+EB,{plan:'PRO'},A);ok('expiry: same plan sent again does not extend',r.j.business.planExpiresAt===plus(kt(),30));
-  r=await f('PUT','/api/businesses/'+EB,{planExpiresAt:'2099-01-01'},TE);ok('expiry: owner cannot extend own plan',(await f('GET','/api/businesses/'+EB,null,TE)).j.business.planExpiresAt===plus(kt(),30));
+  r=await f('PUT','/api/businesses/'+EB,{plan:'PRO'},A);ok('expiry: admin activates plan -> expires on the next billing 3rd',r.j.business.planExpiresAt===third(),r.j.business.planExpiresAt);
+  r=await f('PUT','/api/businesses/'+EB,{plan:'PRO'},A);ok('expiry: same plan sent again does not extend',r.j.business.planExpiresAt===third());
+  r=await f('PUT','/api/businesses/'+EB,{planExpiresAt:'2099-01-01'},TE);ok('expiry: owner cannot extend own plan',(await f('GET','/api/businesses/'+EB,null,TE)).j.business.planExpiresAt===third());
   r=await f('PUT','/api/businesses/'+EB,{planExpiresAt:plus(kt(),2)},A);ok('expiry: admin can set the date',r.j.business.planExpiresAt===plus(kt(),2));
+  // --- unrenewed plans: locked from the 4th, only the admin can renew ---
+  r=await f('POST','/api/admin/plans/lock-expired',{},TE);ok('lock: owner cannot run the lock job',r.s===403);
+  r=await f('POST','/api/admin/plans/lock-expired',{},A);ok('lock: active plan (future expiry) is NOT locked',r.s===200&&(await f('GET','/api/businesses/'+EB,null,TE)).j.business.planLocked!==true);
+  r=await f('PUT','/api/businesses/'+EB,{planExpiresAt:'2020-01-03'},A);ok('lock: admin sets an expired date',r.s===200);
+  r=await f('GET','/api/public/shops/'+EB);ok('lock: expired plan hides the public shop at once',r.s===404);
+  r=await f('POST','/api/admin/plans/lock-expired',{},A);ok('lock: job locks the unrenewed client',r.s===200&&r.j.locked>=1,r.j);
+  r=await f('GET','/api/businesses/'+EB,null,TE);ok('lock: owner sees planLocked + keeps all data',r.s===200&&r.j.business.planLocked===true&&r.j.business.name==='Expiry Shop',r.j.business&&r.j.business.planLocked);
+  r=await f('PUT','/api/businesses/'+EB,{planLocked:false,planExpiresAt:'2099-01-01',plan:'ENTERPRISE'},TE);r=await f('GET','/api/businesses/'+EB,null,TE);
+  ok('lock: owner cannot unlock, extend or change plan',r.j.business.planLocked===true&&r.j.business.planExpiresAt==='2020-01-03'&&r.j.business.plan==='PRO',r.j.business);
+  r=await f('POST','/api/businesses/'+EB+'/plan-request',{plan:'PRO',receipt:'PAY999',phone:'0700'},TE);ok('lock: locked owner can still submit a payment',r.s===200&&r.j.pendingPlan);
+  r=await f('GET','/api/businesses/'+EB,null,TE);ok('lock: submitting payment does not renew',r.j.business.planLocked===true&&r.j.business.planExpiresAt==='2020-01-03');
+  r=await f('PUT','/api/businesses/'+EB,{plan:'PRO'},A);ok('lock: admin confirms payment -> renewed + unlocked',r.s===200&&r.j.business.planLocked===false&&r.j.business.planExpiresAt===third()&&!r.j.business.pendingPlan,r.j.business);
+  r=await f('GET','/api/public/shops/'+EB);ok('lock: shop is visible again after renewal',r.s===200);
   await f('DELETE','/api/admin/users',{userId:UE},A);
 }
 // misc
