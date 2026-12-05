@@ -2569,8 +2569,27 @@ const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.txt': 'text/plain; charset=utf-8', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.ico': 'image/x-icon'
 };
+/* The service worker's cache name is derived from the files themselves, so every deployment (any change to the app files)
+   gives clients a new worker and they update automatically - no manual version bump needed. */
+let _swVer = { key: '', ver: '' };
+function swVersion(dir) {
+  try {
+    const names = ['index.html', 'sw.js', 'manifest.webmanifest', 'manifest.json'];
+    const key = names.map((n) => { try { const st = fs.statSync(path.join(dir, n)); return n + st.mtimeMs + ':' + st.size; } catch (e) { return n; } }).join('|');
+    if (key === _swVer.key) return _swVer.ver;
+    const ver = require('crypto').createHash('sha1').update(key).digest('hex').slice(0, 10);
+    _swVer = { key, ver };
+    return ver;
+  } catch (e) { return 'static'; }
+}
 function sendFile(req, res, file) {
   const ext = path.extname(file).toLowerCase();
+  if (path.basename(file) === 'sw.js') {
+    let body = fs.readFileSync(file, 'utf8').replace(/const CACHE = '[^']*';/, "const CACHE = 'bh-offline-" + swVersion(path.dirname(file)) + "';");
+    const buf = Buffer.from(body, 'utf8');
+    res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-cache, max-age=0', 'Content-Length': buf.length });
+    return res.end(buf);
+  }
   const headers = { 'Content-Type': TYPES[ext] || 'application/octet-stream', 'Cache-Control': (ext === '.html' || path.basename(file) === 'sw.js' || ext === '.webmanifest') ? 'no-cache' : 'public, max-age=3600' };
   const gz = /\bgzip\b/.test(req.headers['accept-encoding'] || '') && ['.html', '.js', '.css', '.json', '.svg'].includes(ext);
   if (gz) { headers['Content-Encoding'] = 'gzip'; headers['Vary'] = 'Accept-Encoding'; }

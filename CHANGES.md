@@ -1,3 +1,7 @@
+# Automatic updates for every client
+
+- `sw.js` is served with a cache name derived from the app files, so each deployment is detected by clients with no manual version bump; clients check on every load, when the app returns to the front, when back online and every 10 minutes, then reload themselves (or show the update bar if a sale/form is open).
+
 # Receipt sections and separators
 
 - Printed receipt (Windows printer / Print receipt only): business + receipt details centred at top, dotted line, ITEMS (name bold, description/qty x price not bold), dotted line, totals and payment details, dotted line, thank-you and QR.
