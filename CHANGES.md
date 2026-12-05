@@ -1,3 +1,9 @@
+# Thermal printer "USBDevice open - access denied"
+
+- Cause: on Windows the printer is owned by the Windows USB printing driver, so Chrome/Edge WebUSB is not allowed to open it.
+- New **Print via Windows printer** option (Settings > Thermal receipt printer): prints receipts through the installed Windows driver (58/80 mm layout). The test button offers to switch to it automatically when it hits "access denied".
+- Raw USB errors are now translated into a plain-language message.
+
 # Brand name, password-manager save, audit duplicates
 
 - **Business name at the top of every screen**: the owner/worker header shows the business name in Poppins ExtraBold, in the business accent colour, with a layered shadow (font is self-hosted in `public/vendor/fonts`, works offline). Login/register/admin screens show the **MyBusinessHub** wordmark in the same style.
