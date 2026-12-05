@@ -11682,21 +11682,30 @@ function tpReceiptHtml(o,b){
   let qr='';
   try{const code=(typeof receiptLookupCode==='function'?receiptLookupCode(o,b):String(o.id||o.number||''));if(code)qr=qrSvg(code,mm===58?110:130)}catch(e){}
   const row=function(l,r,cls){return '<div class="row '+(cls||'')+'"><span>'+l+'</span><span class="amt">'+r+'</span></div>'};
-  const items=(o.items||[]).map(function(it){return row(esc(it.name)+' x'+esc(fmtQty(it.unit||'pc',it.qty)),esc(String(kes(it.price*it.qty))))}).join('');
+  /* each item: name on its own line from the left, then "qty x price" on the left and the line amount on the right */
+  const items=(o.items||[]).map(function(it){
+    return '<table class="it"><tr><td colspan="2" class="nm">'+esc(it.name)+'</td></tr>'
+      +'<tr><td class="q">'+esc(fmtQty(it.unit||'pc',it.qty))+' x '+esc(String(kes(it.price)))+'</td><td class="amt">'+esc(String(kes(it.price*it.qty)))+'</td></tr></table>';
+  }).join('');
   const disc=o.discountAmt?row('Discount','- '+esc(String(kes(o.discountAmt)))):(o.discountPct?row('Discount',esc(o.discountPct)+'%'):'');
   return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Receipt '+esc(o.number||'')+'</title><style>'
    +'@page{size:'+mm+'mm auto;margin:0}'
    +'*{box-sizing:border-box}html,body{margin:0;padding:0;width:100%;background:#fff}'
    +'body{font:12px/1.35 ui-monospace,"Courier New",monospace;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
    +'.r{width:100%;margin:0 auto;padding:3mm 4mm 22mm}'
+   +'table{width:100%;border-collapse:collapse}td{padding:0;vertical-align:top}.hd td{text-align:center!important}.it{margin:3px 0}.it .nm{text-align:left;word-break:break-word}.it .q{text-align:left}.it .amt{text-align:right;white-space:nowrap}'
    +'.c{text-align:center}.big{font-size:15px;font-weight:700}.sm{font-size:10px}.b{font-weight:700}'
    +'.row{display:flex;justify-content:space-between;gap:6px;margin:1px 0}.row span:first-child{flex:1;min-width:0;word-break:break-word}.amt{white-space:nowrap;text-align:right}'
    +'.hr{border-top:1px solid #000;margin:5px 0}.dash{border-top:1px dashed #000;margin:8px 0 6px}'
    +'.qr{display:flex;justify-content:center}.qr svg{display:block;margin:0 auto}'
    +'</style></head><body><div class="r">'
-   +'<div class="c"><div class="big">'+esc(b.name)+'</div>'
-   +'<div class="sm">'+esc(((b.address||'')+' '+(b.phone||'')).trim())+'</div>'
-   +'<div class="b" style="margin-top:3px">RECEIPT</div><div class="sm">'+esc(o.number||'')+' · '+esc(o.date||'')+'</div></div>'
+   +'<table class="hd"><tr><td>'
+   +'<div class="big">'+esc(b.name)+'</div>'
+   +(b.address?'<div class="sm">'+esc(b.address)+'</div>':'')
+   +(b.phone?'<div class="sm">Tel: '+esc(b.phone)+'</div>':'')
+   +'<div class="b" style="margin-top:4px">RECEIPT</div>'
+   +'<div class="b">No: '+esc(o.number||'')+'</div><div class="sm">'+esc(o.date||'')+'</div>'
+   +'</td></tr></table>'
    +'<div class="hr"></div>'+items+'<div class="hr"></div>'+disc
    +row('TOTAL',esc(String(kes(o.total))),'b')
    +'<div class="sm" style="margin-top:3px">Paid: '+esc(o.payMethod||o.method||'—')+(o.receipt?' · '+esc(o.receipt):'')+'</div>'
@@ -11707,11 +11716,22 @@ function tpReceiptHtml(o,b){
    +'</div></body></html>';
 }
 function tpPrintHtml(html){
+  const wmm=(S.receiptWidth==='58')?58:80;
   const f=document.createElement('iframe');
-  f.style.cssText='position:fixed;right:0;bottom:0;width:80mm;height:0;border:0;visibility:hidden';
+  /* a real size, parked off-screen: a 0-height iframe can make the browser lay out (and print) only a sliver */
+  f.style.cssText='position:fixed;left:-10000px;top:0;width:'+wmm+'mm;height:400mm;border:0';
   document.body.appendChild(f);
   const d=f.contentWindow.document;d.open();d.write(html);d.close();
-  setTimeout(function(){try{f.contentWindow.focus();f.contentWindow.print()}catch(e){}setTimeout(function(){try{f.remove()}catch(e){}},60000)},350);
+  setTimeout(function(){
+    try{
+      /* "auto" page height is unreliable (drivers fall back to a short default page), so set the real height of this receipt */
+      const rr=d.querySelector('.r');const px=rr?Math.ceil(rr.getBoundingClientRect().height):d.body.scrollHeight; /* content height, not the (taller) iframe viewport */
+      const hmm=Math.ceil(px*25.4/96)+6;
+      const st=d.createElement('style');st.textContent='@page{size:'+wmm+'mm '+hmm+'mm;margin:0}html,body{height:auto!important}';
+      d.head.appendChild(st);
+    }catch(e){}
+    setTimeout(function(){try{f.contentWindow.focus();f.contentWindow.print()}catch(e){}setTimeout(function(){try{f.remove()}catch(e){}},60000)},200);
+  },400);
 }
 function tpPrintSystem(o,b){tpPrintHtml(tpReceiptHtml(o,b))}
 /* called after every completed sale */
