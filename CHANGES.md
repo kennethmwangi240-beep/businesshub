@@ -1,3 +1,7 @@
+# Printer cutter option
+
+- Settings > Thermal receipt printer: new **Paper cutter** selector (partial, full, ESC i, ESC m, none) for direct USB / serial printing. Windows-printer mode adds bottom margin so the paper clears the tear bar.
+
 # Thermal printer "USBDevice open - access denied"
 
 - Cause: on Windows the printer is owned by the Windows USB printing driver, so Chrome/Edge WebUSB is not allowed to open it.
