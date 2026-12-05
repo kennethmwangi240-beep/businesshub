@@ -1,3 +1,7 @@
+# Receipt sections and separators
+
+- Printed receipt (Windows printer / Print receipt only): business + receipt details centred at top, dotted line, ITEMS (name bold, description/qty x price not bold), dotted line, totals and payment details, dotted line, thank-you and QR.
+
 # Receipt cut short when printed via Windows printer
 
 - The receipt page now gets its exact measured height as page size (instead of "auto", which many drivers shrink to a short default) and is printed from a properly sized hidden frame.
