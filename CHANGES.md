@@ -1,3 +1,7 @@
+# Windows-printer receipt layout
+
+- Windows printer mode and "Print receipt only" now print the same receipt as on screen: centred shop header, aligned amounts, and the QR code (previously plain left-aligned text with no QR). Page size follows the 58/80 mm paper setting.
+
 # Printer cutter option
 
 - Settings > Thermal receipt printer: new **Paper cutter** selector (partial, full, ESC i, ESC m, none) for direct USB / serial printing. Windows-printer mode adds bottom margin so the paper clears the tear bar.
