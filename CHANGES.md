@@ -1,3 +1,11 @@
+# Receipt cut short when printed via Windows printer
+
+- The receipt page now gets its exact measured height as page size (instead of "auto", which many drivers shrink to a short default) and is printed from a properly sized hidden frame.
+
+# Receipt arrangement
+
+- Windows-printer receipt: shop name, address, phone, receipt number and date are centred at the top; each item starts from the left with name, then "qty x price" and the line amount on the right.
+
 # Windows-printer receipt layout
 
 - Windows printer mode and "Print receipt only" now print the same receipt as on screen: centred shop header, aligned amounts, and the QR code (previously plain left-aligned text with no QR). Page size follows the 58/80 mm paper setting.
