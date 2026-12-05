@@ -11681,38 +11681,49 @@ function tpReceiptHtml(o,b){
   const mm=(S.receiptWidth==='58')?58:80;
   let qr='';
   try{const code=(typeof receiptLookupCode==='function'?receiptLookupCode(o,b):String(o.id||o.number||''));if(code)qr=qrSvg(code,mm===58?110:130)}catch(e){}
-  const row=function(l,r,cls){return '<div class="row '+(cls||'')+'"><span>'+l+'</span><span class="amt">'+r+'</span></div>'};
-  /* each item: name on its own line from the left, then "qty x price" on the left and the line amount on the right */
+  const money2=function(x){return esc(String(kes(x)))};
+  const kv=function(l,r,cls){return '<table class="kv '+(cls||'')+'"><tr><td class="k">'+l+'</td><td class="v">'+r+'</td></tr></table>'};
+  const dot='<div class="dot"></div>';
+  /* items: name in bold, then its description (qty x price) and the line amount, not bold */
   const items=(o.items||[]).map(function(it){
+    const desc=String(it.desc||it.description||'').trim();
     return '<table class="it"><tr><td colspan="2" class="nm">'+esc(it.name)+'</td></tr>'
-      +'<tr><td class="q">'+esc(fmtQty(it.unit||'pc',it.qty))+' x '+esc(String(kes(it.price)))+'</td><td class="amt">'+esc(String(kes(it.price*it.qty)))+'</td></tr></table>';
+      +(desc?'<tr><td colspan="2" class="ds">'+esc(desc)+'</td></tr>':'')
+      +'<tr><td class="ds">'+esc(fmtQty(it.unit||'pc',it.qty))+' x '+money2(it.price)+'</td><td class="ds amt">'+money2(it.price*it.qty)+'</td></tr></table>';
   }).join('');
-  const disc=o.discountAmt?row('Discount','- '+esc(String(kes(o.discountAmt)))):(o.discountPct?row('Discount',esc(o.discountPct)+'%'):'');
+  const disc=o.discountAmt?kv('Discount','- '+money2(o.discountAmt)):(o.discountPct?kv('Discount',esc(o.discountPct)+'%'):'');
   return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Receipt '+esc(o.number||'')+'</title><style>'
    +'@page{size:'+mm+'mm auto;margin:0}'
    +'*{box-sizing:border-box}html,body{margin:0;padding:0;width:100%;background:#fff}'
-   +'body{font:12px/1.35 ui-monospace,"Courier New",monospace;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
+   +'body{font:12px/1.4 ui-monospace,"Courier New",monospace;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
    +'.r{width:100%;margin:0 auto;padding:3mm 4mm 22mm}'
-   +'table{width:100%;border-collapse:collapse}td{padding:0;vertical-align:top}.hd td{text-align:center!important}.it{margin:3px 0}.it .nm{text-align:left;word-break:break-word}.it .q{text-align:left}.it .amt{text-align:right;white-space:nowrap}'
-   +'.c{text-align:center}.big{font-size:15px;font-weight:700}.sm{font-size:10px}.b{font-weight:700}'
-   +'.row{display:flex;justify-content:space-between;gap:6px;margin:1px 0}.row span:first-child{flex:1;min-width:0;word-break:break-word}.amt{white-space:nowrap;text-align:right}'
-   +'.hr{border-top:1px solid #000;margin:5px 0}.dash{border-top:1px dashed #000;margin:8px 0 6px}'
+   +'table{width:100%;border-collapse:collapse}td{padding:0;vertical-align:top}'
+   +'.ctr{text-align:center}.big{font-size:16px;font-weight:700;margin-bottom:1px}.sm{font-size:11px}.b{font-weight:700}'
+   +'.dot{border-top:2px dotted #000;margin:7px 0}'
+   +'.it{margin:4px 0}.it .nm{font-weight:700;text-align:left;word-break:break-word}.it .ds{font-weight:400;font-size:11px;text-align:left;word-break:break-word}.it .amt{text-align:right;white-space:nowrap}'
+   +'.kv td{padding:1px 0}.kv .k{text-align:left}.kv .v{text-align:right;white-space:nowrap;padding-left:6px}.kv.tot{font-size:15px;font-weight:700;margin:3px 0}'
    +'.qr{display:flex;justify-content:center}.qr svg{display:block;margin:0 auto}'
    +'</style></head><body><div class="r">'
-   +'<table class="hd"><tr><td>'
-   +'<div class="big">'+esc(b.name)+'</div>'
+   /* 1. business + receipt details, top centre */
+   +'<div class="ctr"><div class="big">'+esc(b.name)+'</div>'
    +(b.address?'<div class="sm">'+esc(b.address)+'</div>':'')
    +(b.phone?'<div class="sm">Tel: '+esc(b.phone)+'</div>':'')
-   +'<div class="b" style="margin-top:4px">RECEIPT</div>'
-   +'<div class="b">No: '+esc(o.number||'')+'</div><div class="sm">'+esc(o.date||'')+'</div>'
-   +'</td></tr></table>'
-   +'<div class="hr"></div>'+items+'<div class="hr"></div>'+disc
-   +row('TOTAL',esc(String(kes(o.total))),'b')
-   +'<div class="sm" style="margin-top:3px">Paid: '+esc(o.payMethod||o.method||'—')+(o.receipt?' · '+esc(o.receipt):'')+'</div>'
-   +(o.servedBy?'<div class="sm b" style="margin-top:3px">SERVED BY: '+esc(o.servedBy.name)+'</div>':'')
-   +(o.cashTendered?'<div class="sm">Cash: '+esc(String(kes(o.cashTendered)))+' · Change: '+esc(String(kes(o.cashChange||0)))+'</div>':'')
-   +'<div class="c sm" style="margin-top:8px">Thank you · '+esc(b.name)+'</div>'
-   +(qr?'<div class="dash"></div><div class="qr">'+qr+'</div>':'')
+   +'<div class="b" style="margin-top:6px;letter-spacing:1px">RECEIPT</div>'
+   +'<div class="sm">Receipt No: <b>'+esc(o.number||'')+'</b></div>'
+   +'<div class="sm">Date: '+esc(o.date||'')+'</div></div>'
+   +dot
+   /* 2. items */
+   +'<div class="b sm" style="margin-bottom:2px">ITEMS</div>'+items
+   +dot
+   /* 3. totals and other receipt details */
+   +disc+kv('TOTAL',money2(o.total),'tot')
+   +kv('Paid by',esc(o.payMethod||o.method||'—'))
+   +(o.receipt?kv('Ref',esc(o.receipt)):'')
+   +(o.cashTendered?kv('Cash received',money2(o.cashTendered))+kv('Change',money2(o.cashChange||0)):'')
+   +(o.servedBy?kv('Served by',esc(o.servedBy.name)):'')
+   +dot
+   +'<div class="ctr sm"><div class="b">Thank you for shopping with us!</div><div>'+esc(b.name)+'</div></div>'
+   +(qr?'<div style="height:6px"></div><div class="qr">'+qr+'</div>':'')
    +'</div></body></html>';
 }
 function tpPrintHtml(html){
