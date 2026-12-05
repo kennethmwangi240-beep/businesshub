@@ -7864,6 +7864,7 @@ function secSettings(b,a){
     <label class="flex items-center gap-2 text-sm mb-2"><input type="checkbox" id="tpAuto" ${tpCfg().auto===false?'':'checked'}/> Print automatically after every sale</label>
     <div class="flex flex-wrap gap-4 text-sm">
       <label>Paper <select id="tpWidth" class="border rounded-lg px-2 py-1 ml-1"><option value="58" ${S.receiptWidth==='58'?'selected':''}>58 mm</option><option value="80" ${S.receiptWidth!=='58'?'selected':''}>80 mm</option></select></label>
+      <label>Paper cutter <select id="tpCut" class="border rounded-lg px-2 py-1 ml-1">${[['partial','Partial cut (GS V 66)'],['full','Full cut (GS V 65)'],['gs0','Full cut (GS V 0)'],['esci','Cut (ESC i)'],['escm','Cut (ESC m)'],['none','No cut']].map(x=>`<option value="${x[0]}" ${(tpCfg().cut||'partial')===x[0]?'selected':''}>${x[1]}</option>`).join('')}</select></label>
       <label>Bluetooth speed <select id="tpBaud" class="border rounded-lg px-2 py-1 ml-1">${[9600,19200,38400,57600,115200].map(x=>`<option ${Number(tpCfg().baud||9600)===x?'selected':''}>${x}</option>`).join('')}</select></label>
     </div>
   </div>
@@ -9080,6 +9081,8 @@ const requireWorkerSalePw=document.getElementById('requireWorkerSalePw');
   if(tpA)tpA.onchange=()=>{tpSave(Object.assign(tpCfg(),{auto:tpA.checked}));tpUI()};
   const tpW=document.getElementById('tpWidth');
   if(tpW)tpW.onchange=()=>{S.receiptWidth=tpW.value};
+  const tpC=document.getElementById('tpCut');
+  if(tpC)tpC.onchange=()=>{tpSave(Object.assign(tpCfg(),{cut:tpC.value}));toast('Cutter: '+tpC.options[tpC.selectedIndex].text+' - print a test receipt')};
   const tpB=document.getElementById('tpBaud');
   if(tpB)tpB.onchange=()=>{tpSave(Object.assign(tpCfg(),{baud:Number(tpB.value)}));TP.portOpen=false};
   const receiptWidth=document.getElementById('receiptWidth');
@@ -11641,7 +11644,14 @@ function tpBuild(o,b,cols){
       ln('');
     }
   }catch(e){}
-  raw(10,10,10,10);raw(29,86,66,0);  // feed + partial cut
+  raw(10,10,10,10);
+  /* paper cutter: different printers understand different cut commands, so it is selectable in Settings */
+  const cutMode=tpCfg().cut||'partial';
+  if(cutMode==='partial')raw(29,86,66,0);        // GS V 66 0  feed + partial cut
+  else if(cutMode==='full')raw(29,86,65,0);      // GS V 65 0  feed + full cut
+  else if(cutMode==='gs0')raw(29,86,0);          // GS V 0     full cut (older models)
+  else if(cutMode==='esci')raw(27,105);          // ESC i      full cut (Star / some clones)
+  else if(cutMode==='escm')raw(27,109);          // ESC m      partial cut (some clones)
   return new Uint8Array(out);
 }
 async function tpPrintOrder(o){
@@ -11689,7 +11699,7 @@ function tpPrintSystem(o,b,cols){
   if(o.servedBy)L.push('Served by: '+o.servedBy.name);
   L.push('');ctr('Thank you!');ctr(b.name||'');
   const mm=(S.receiptWidth==='58')?48:72;
-  const html='<!DOCTYPE html><html><head><meta charset="utf-8"><title>Receipt</title><style>@page{size:'+(mm+8)+'mm auto;margin:0}html,body{margin:0;padding:0}body{width:'+mm+'mm;padding:2mm 4mm;font:12px/1.25 "Courier New",monospace;color:#000}pre{margin:0;font:inherit;white-space:pre-wrap}</style></head><body><pre>'+esc(L.join('\n'))+'</pre></body></html>';
+  const html='<!DOCTYPE html><html><head><meta charset="utf-8"><title>Receipt</title><style>@page{size:'+(mm+8)+'mm auto;margin:0}html,body{margin:0;padding:0}body{width:'+mm+'mm;padding:2mm 4mm 22mm;font:12px/1.25 "Courier New",monospace;color:#000}pre{margin:0;font:inherit;white-space:pre-wrap}</style></head><body><pre>'+esc(L.join('\n'))+'</pre></body></html>';
   const f=document.createElement('iframe');
   f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';
   document.body.appendChild(f);
