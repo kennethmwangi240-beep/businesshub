@@ -9071,7 +9071,7 @@ const requireWorkerSalePw=document.getElementById('requireWorkerSalePw');
     tpPrintOrder({number:'TEST-0001',date:today(),items:[{name:'Test item',qty:2,unit:'pc',price:50},{name:'Another item with a long name to check wrapping',qty:1,unit:'pc',price:120}],total:220,payMethod:'Cash',cashTendered:300,cashChange:80,servedBy:{name:'Test'}})
       .then(()=>toast('🖨 Test receipt sent')).catch(e=>{
         if(e&&e.accessDenied&&confirm('Printer: '+e.message+'\n\nSwitch to Windows printer mode and print the test now?')){
-          tpEnableSystem();const bb=biz();tpPrintSystem({number:'TEST-0001',date:today(),items:[{name:'Test item',qty:2,unit:'pc',price:50},{name:'Another item with a long name to check wrapping',qty:1,unit:'pc',price:120}],total:220,payMethod:'Cash',cashTendered:300,cashChange:80},bb,(S.receiptWidth==='58')?32:42);
+          tpEnableSystem();const bb=biz();tpPrintSystem({number:'TEST-0001',date:today(),items:[{name:'Test item',qty:2,unit:'pc',price:50},{name:'Another item with a long name to check wrapping',qty:1,unit:'pc',price:120}],total:220,payMethod:'Cash',cashTendered:300,cashChange:80},bb);
         }else alert('Printer: '+(e&&e.message||e));
       });
   };
@@ -9191,8 +9191,9 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.getAttribut
   if(printInv)printInv.onclick=()=>window.print();
   const printReceiptOnly=document.getElementById('printReceiptOnly');
   if(printReceiptOnly)printReceiptOnly.onclick=()=>{
+    const bb=biz();const oo=(bb&&bb.orders||[]).find(x=>x.id===S.viewInvoiceId);
+    if(bb&&oo){tpPrintHtml(tpReceiptHtml(oo,bb));return}
     const inv=document.querySelector('.invoice-print');
-    const rec=document.querySelector('.receipt-print');
     if(inv)inv.classList.add('no-print');
     window.print();
     setTimeout(()=>{if(inv)inv.classList.remove('no-print')},500);
@@ -11659,7 +11660,7 @@ async function tpPrintOrder(o){
   if(!tpConnected())await tpAuto(false);
   if(!tpConnected())throw new Error('No thermal printer connected');
   const cols=(S.receiptWidth==='58')?32:42;
-  if(TP.sys&&!TP.dev&&!TP.port&&!TP.hid){tpPrintSystem(o,b,cols);return}
+  if(TP.sys&&!TP.dev&&!TP.port&&!TP.hid){tpPrintSystem(o,b);return}
   try{await tpSend(tpBuild(o,b,cols))}catch(e){throw tpExplain(e)}
 }
 /* turn the browser's raw USB errors into something a shop owner can act on */
@@ -11675,37 +11676,44 @@ function tpEnableSystem(){
   TP.sys=true;TP.dev=null;TP.port=null;TP.hid=null;TP.kind='system';TP.name='Windows / system printer';
   tpSave(Object.assign(tpCfg(),{kind:'system'}));tpUI();
 }
-/* Print through the operating-system printer driver (works with any installed thermal printer, no WebUSB needed) */
-function tpPrintSystem(o,b,cols){
-  const L=[];
-  const sep=function(){L.push('-'.repeat(cols))};
-  const row=function(l,r){l=String(l);r=String(r);if(l.length+r.length+1>cols)l=l.slice(0,Math.max(1,cols-r.length-1));L.push(l+' '.repeat(Math.max(1,cols-l.length-r.length))+r)};
-  const wrap=function(x,w){x=String(x);const a=[];while(x.length>w){a.push(x.slice(0,w));x=x.slice(w)}a.push(x);return a};
-  const ctr=function(x){x=String(x);L.push(' '.repeat(Math.max(0,Math.floor((cols-x.length)/2)))+x)};
-  ctr(String(b.name||'').slice(0,cols));
-  if(b.address)wrap(b.address,cols).forEach(ctr);
-  if(b.phone)ctr('Tel: '+b.phone);
-  L.push('');ctr('RECEIPT');ctr((o.number||'')+'  '+(o.date||''));sep();
-  (o.items||[]).forEach(function(it){
-    wrap(it.name||'',cols).forEach(function(x){L.push(x)});
-    row('  '+fmtQty(it.unit||'pc',it.qty)+' x '+money(it.price),String(money((Number(it.price)||0)*(Number(it.qty)||0))));
-  });
-  sep();
-  if(o.discountAmt)row('Discount','-'+money(o.discountAmt));
-  row('TOTAL',String(money(o.total)));
-  L.push('Paid: '+(o.payMethod||o.method||'-'));
-  if(o.receipt)L.push('Ref: '+o.receipt);
-  if(o.cashTendered){row('Cash',String(money(o.cashTendered)));row('Change',String(money(o.cashChange||0)))}
-  if(o.servedBy)L.push('Served by: '+o.servedBy.name);
-  L.push('');ctr('Thank you!');ctr(b.name||'');
-  const mm=(S.receiptWidth==='58')?48:72;
-  const html='<!DOCTYPE html><html><head><meta charset="utf-8"><title>Receipt</title><style>@page{size:'+(mm+8)+'mm auto;margin:0}html,body{margin:0;padding:0}body{width:'+mm+'mm;padding:2mm 4mm 22mm;font:12px/1.25 "Courier New",monospace;color:#000}pre{margin:0;font:inherit;white-space:pre-wrap}</style></head><body><pre>'+esc(L.join('\n'))+'</pre></body></html>';
+/* Receipt page for the Windows printer driver: same look as the receipt on screen (centred header, aligned amounts, QR code). */
+function tpReceiptHtml(o,b){
+  const mm=(S.receiptWidth==='58')?58:80;
+  let qr='';
+  try{const code=(typeof receiptLookupCode==='function'?receiptLookupCode(o,b):String(o.id||o.number||''));if(code)qr=qrSvg(code,mm===58?110:130)}catch(e){}
+  const row=function(l,r,cls){return '<div class="row '+(cls||'')+'"><span>'+l+'</span><span class="amt">'+r+'</span></div>'};
+  const items=(o.items||[]).map(function(it){return row(esc(it.name)+' x'+esc(fmtQty(it.unit||'pc',it.qty)),esc(String(kes(it.price*it.qty))))}).join('');
+  const disc=o.discountAmt?row('Discount','- '+esc(String(kes(o.discountAmt)))):(o.discountPct?row('Discount',esc(o.discountPct)+'%'):'');
+  return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Receipt '+esc(o.number||'')+'</title><style>'
+   +'@page{size:'+mm+'mm auto;margin:0}'
+   +'*{box-sizing:border-box}html,body{margin:0;padding:0;width:100%;background:#fff}'
+   +'body{font:12px/1.35 ui-monospace,"Courier New",monospace;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
+   +'.r{width:100%;margin:0 auto;padding:3mm 4mm 22mm}'
+   +'.c{text-align:center}.big{font-size:15px;font-weight:700}.sm{font-size:10px}.b{font-weight:700}'
+   +'.row{display:flex;justify-content:space-between;gap:6px;margin:1px 0}.row span:first-child{flex:1;min-width:0;word-break:break-word}.amt{white-space:nowrap;text-align:right}'
+   +'.hr{border-top:1px solid #000;margin:5px 0}.dash{border-top:1px dashed #000;margin:8px 0 6px}'
+   +'.qr{display:flex;justify-content:center}.qr svg{display:block;margin:0 auto}'
+   +'</style></head><body><div class="r">'
+   +'<div class="c"><div class="big">'+esc(b.name)+'</div>'
+   +'<div class="sm">'+esc(((b.address||'')+' '+(b.phone||'')).trim())+'</div>'
+   +'<div class="b" style="margin-top:3px">RECEIPT</div><div class="sm">'+esc(o.number||'')+' · '+esc(o.date||'')+'</div></div>'
+   +'<div class="hr"></div>'+items+'<div class="hr"></div>'+disc
+   +row('TOTAL',esc(String(kes(o.total))),'b')
+   +'<div class="sm" style="margin-top:3px">Paid: '+esc(o.payMethod||o.method||'—')+(o.receipt?' · '+esc(o.receipt):'')+'</div>'
+   +(o.servedBy?'<div class="sm b" style="margin-top:3px">SERVED BY: '+esc(o.servedBy.name)+'</div>':'')
+   +(o.cashTendered?'<div class="sm">Cash: '+esc(String(kes(o.cashTendered)))+' · Change: '+esc(String(kes(o.cashChange||0)))+'</div>':'')
+   +'<div class="c sm" style="margin-top:8px">Thank you · '+esc(b.name)+'</div>'
+   +(qr?'<div class="dash"></div><div class="qr">'+qr+'</div>':'')
+   +'</div></body></html>';
+}
+function tpPrintHtml(html){
   const f=document.createElement('iframe');
-  f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+  f.style.cssText='position:fixed;right:0;bottom:0;width:80mm;height:0;border:0;visibility:hidden';
   document.body.appendChild(f);
   const d=f.contentWindow.document;d.open();d.write(html);d.close();
-  setTimeout(function(){try{f.contentWindow.focus();f.contentWindow.print()}catch(e){}setTimeout(function(){try{f.remove()}catch(e){}},60000)},250);
+  setTimeout(function(){try{f.contentWindow.focus();f.contentWindow.print()}catch(e){}setTimeout(function(){try{f.remove()}catch(e){}},60000)},350);
 }
+function tpPrintSystem(o,b){tpPrintHtml(tpReceiptHtml(o,b))}
 /* called after every completed sale */
 function autoPrintReceipt(o){
   try{
