@@ -7857,6 +7857,7 @@ function secSettings(b,a){
       <button type="button" id="tpConnectUsb" class="px-3 py-2 rounded-xl border text-sm font-medium">Connect USB printer</button>
       <button type="button" id="tpConnectHid" class="px-3 py-2 rounded-xl border text-sm font-medium">Connect USB HID printer</button>
       <button type="button" id="tpConnectSerial" class="px-3 py-2 rounded-xl border text-sm font-medium">Connect Bluetooth / serial printer</button>
+      <button type="button" id="tpConnectSys" class="px-3 py-2 rounded-xl border text-sm font-medium">Print via Windows printer</button>
       <button type="button" id="tpTest" class="px-3 py-2 rounded-xl text-white text-sm font-medium" style="background:${a}">Print test receipt</button>
       <button type="button" id="tpForget" class="px-3 py-2 rounded-xl border text-sm text-red-700">Forget printer</button>
     </div>
@@ -9061,14 +9062,20 @@ const requireWorkerSalePw=document.getElementById('requireWorkerSalePw');
       tpUI();toast('🖨 Printer connected');
     }catch(e){if(!/No port selected/i.test(String(e&&e.message)))alert('Could not connect: '+(e&&e.message||e))}
   };
+  const tpY=document.getElementById('tpConnectSys');
+  if(tpY)tpY.onclick=()=>{tpEnableSystem();toast('Windows printer mode on - pick your thermal printer in the print window')};
   const tpT=document.getElementById('tpTest');
   if(tpT)tpT.onclick=()=>{
     const b=biz();if(!b)return;
     tpPrintOrder({number:'TEST-0001',date:today(),items:[{name:'Test item',qty:2,unit:'pc',price:50},{name:'Another item with a long name to check wrapping',qty:1,unit:'pc',price:120}],total:220,payMethod:'Cash',cashTendered:300,cashChange:80,servedBy:{name:'Test'}})
-      .then(()=>toast('🖨 Test receipt sent')).catch(e=>alert('Printer: '+(e&&e.message||e)));
+      .then(()=>toast('🖨 Test receipt sent')).catch(e=>{
+        if(e&&e.accessDenied&&confirm('Printer: '+e.message+'\n\nSwitch to Windows printer mode and print the test now?')){
+          tpEnableSystem();const bb=biz();tpPrintSystem({number:'TEST-0001',date:today(),items:[{name:'Test item',qty:2,unit:'pc',price:50},{name:'Another item with a long name to check wrapping',qty:1,unit:'pc',price:120}],total:220,payMethod:'Cash',cashTendered:300,cashChange:80},bb,(S.receiptWidth==='58')?32:42);
+        }else alert('Printer: '+(e&&e.message||e));
+      });
   };
   const tpF=document.getElementById('tpForget');
-  if(tpF)tpF.onclick=()=>{TP.dev=null;TP.port=null;TP.hid=null;TP.portOpen=false;tpSave(Object.assign(tpCfg(),{kind:'',vid:0,pid:0}));tpUI();toast('Printer forgotten on this device')};
+  if(tpF)tpF.onclick=()=>{TP.sys=false;TP.dev=null;TP.port=null;TP.hid=null;TP.portOpen=false;tpSave(Object.assign(tpCfg(),{kind:'',vid:0,pid:0}));tpUI();toast('Printer forgotten on this device')};
   const tpA=document.getElementById('tpAuto');
   if(tpA)tpA.onchange=()=>{tpSave(Object.assign(tpCfg(),{auto:tpA.checked}));tpUI()};
   const tpW=document.getElementById('tpWidth');
@@ -11489,16 +11496,16 @@ document.querySelectorAll('[data-ad-goto]').forEach(b=>b.onclick=()=>{S.adminTab
 /* ===== Thermal receipt printer (ESC/POS) over WebUSB or Web Serial (USB cable or paired Bluetooth) =====
    The browser asks permission ONCE (Connect button). After that the printer is found automatically whenever it is plugged in / switched on,
    and every completed sale is printed without any dialog. Works in Chrome / Edge (desktop and Android). */
-const TP={dev:null,port:null,hid:null,hidRid:0,hidSize:64,kind:'',name:'',ep:0,iface:0,cfgv:1,portOpen:false,busy:false};
+const TP={sys:false,dev:null,port:null,hid:null,hidRid:0,hidSize:64,kind:'',name:'',ep:0,iface:0,cfgv:1,portOpen:false,busy:false};
 function tpCfg(){try{return JSON.parse(localStorage.getItem('bh_printer')||'{}')||{}}catch(e){return{}}}
 function tpSave(c){try{localStorage.setItem('bh_printer',JSON.stringify(c))}catch(e){}}
 function tpSupported(){return !!(navigator.usb||navigator.serial||navigator.hid)}
-function tpConnected(){return !!(TP.dev||TP.port||TP.hid)}
+function tpConnected(){return !!(TP.dev||TP.port||TP.hid||TP.sys)}
 function tpUI(){
   const on=tpConnected(),c=tpCfg();
   const st=document.getElementById('printerStatus');
   if(st){
-    st.innerHTML=on?`<span class="text-emerald-700 font-semibold">● Connected</span> - ${esc(TP.name||'Thermal printer')} (${TP.kind==='usb'?'USB':(TP.kind==='hid'?'USB HID':'Bluetooth / serial')})${c.auto===false?' · auto-print OFF':' · auto-print ON'}`
+    st.innerHTML=on?`<span class="text-emerald-700 font-semibold">● Connected</span> - ${esc(TP.name||'Thermal printer')} (${TP.kind==='usb'?'USB':(TP.kind==='hid'?'USB HID':(TP.kind==='system'?'Windows / system printer':'Bluetooth / serial'))})${c.auto===false?' · auto-print OFF':' · auto-print ON'}`
       :(tpSupported()?'<span class="text-slate-500">○ No printer connected. Plug it in (or switch it on) - it is detected automatically once set up.</span>':'<span class="text-amber-700">This browser cannot talk to printers directly. Use Chrome or Edge.</span>');
   }
   const pill=document.getElementById('printerPill');
@@ -11514,7 +11521,7 @@ function tpHasOut(dev){
 function tpUseUsb(dev){
   const f=tpHasOut(dev);
   if(!f)throw new Error('This USB device has no printer port');
-  TP.dev=dev;TP.port=null;TP.hid=null;TP.kind='usb';TP.ep=f.ep.endpointNumber;TP.iface=f.i.interfaceNumber;TP.cfgv=f.c.configurationValue;TP.name=dev.productName||'USB printer';
+  TP.sys=false;TP.dev=dev;TP.port=null;TP.hid=null;TP.kind='usb';TP.ep=f.ep.endpointNumber;TP.iface=f.i.interfaceNumber;TP.cfgv=f.c.configurationValue;TP.name=dev.productName||'USB printer';
 }
 function tpHidOut(dev){
   for(const col of (dev.collections||[])){const r=(col.outputReports||[])[0];if(r){let bits=0;(r.items||[]).forEach(function(it){bits+=(it.reportSize||8)*(it.reportCount||1)});return {rid:r.reportId||0,size:Math.max(1,Math.floor(bits/8))||64}}}
@@ -11523,17 +11530,18 @@ function tpHidOut(dev){
 function tpUseHid(dev){
   const o=tpHidOut(dev);
   if(!o)throw new Error('This HID device cannot receive print data');
-  TP.hid=dev;TP.dev=null;TP.port=null;TP.kind='hid';TP.hidRid=o.rid;TP.hidSize=o.size;TP.name=dev.productName||'USB HID printer';
+  TP.sys=false;TP.hid=dev;TP.dev=null;TP.port=null;TP.kind='hid';TP.hidRid=o.rid;TP.hidSize=o.size;TP.name=dev.productName||'USB HID printer';
 }
 /* barcode scanners show up as HID devices too (usage page 0x8C/0x01) - never treat them as printers */
 function tpIsScanner(d){return (d.collections||[]).some(function(c){return c.usagePage===0x8C||c.usagePage===0x01})}
 function tpUseSerial(port){
-  TP.port=port;TP.dev=null;TP.hid=null;TP.kind='serial';TP.portOpen=false;TP.name='Bluetooth / serial printer';
+  TP.sys=false;TP.port=port;TP.dev=null;TP.hid=null;TP.kind='serial';TP.portOpen=false;TP.name='Bluetooth / serial printer';
 }
 /* find a printer that was already allowed on this device (no prompt needed) */
 async function tpAuto(announce){
   if(tpConnected())return true;
   const c=tpCfg();let found=false;
+  if(c.kind==='system'){TP.sys=true;TP.kind='system';TP.name='Windows / system printer';tpUI();return true}
   try{
     if(navigator.usb){
       const l=(await navigator.usb.getDevices()).filter(d=>tpHasOut(d));
@@ -11641,7 +11649,52 @@ async function tpPrintOrder(o){
   if(!tpConnected())await tpAuto(false);
   if(!tpConnected())throw new Error('No thermal printer connected');
   const cols=(S.receiptWidth==='58')?32:42;
-  await tpSend(tpBuild(o,b,cols));
+  if(TP.sys&&!TP.dev&&!TP.port&&!TP.hid){tpPrintSystem(o,b,cols);return}
+  try{await tpSend(tpBuild(o,b,cols))}catch(e){throw tpExplain(e)}
+}
+/* turn the browser's raw USB errors into something a shop owner can act on */
+function tpExplain(e){
+  const m=String((e&&e.message)||e||'');
+  if(/access denied|securityerror|unable to claim|failed to claim|networkerror|already in use/i.test(m)||(e&&(e.name==='SecurityError'||e.name==='NetworkError'))){
+    const x=new Error('Windows is already using this printer with its own driver, so the browser is not allowed to open it directly. Use "Print via Windows printer" (works straight away), or replace the printer driver with WinUSB using Zadig for direct printing.');
+    x.accessDenied=true;return x;
+  }
+  return e;
+}
+function tpEnableSystem(){
+  TP.sys=true;TP.dev=null;TP.port=null;TP.hid=null;TP.kind='system';TP.name='Windows / system printer';
+  tpSave(Object.assign(tpCfg(),{kind:'system'}));tpUI();
+}
+/* Print through the operating-system printer driver (works with any installed thermal printer, no WebUSB needed) */
+function tpPrintSystem(o,b,cols){
+  const L=[];
+  const sep=function(){L.push('-'.repeat(cols))};
+  const row=function(l,r){l=String(l);r=String(r);if(l.length+r.length+1>cols)l=l.slice(0,Math.max(1,cols-r.length-1));L.push(l+' '.repeat(Math.max(1,cols-l.length-r.length))+r)};
+  const wrap=function(x,w){x=String(x);const a=[];while(x.length>w){a.push(x.slice(0,w));x=x.slice(w)}a.push(x);return a};
+  const ctr=function(x){x=String(x);L.push(' '.repeat(Math.max(0,Math.floor((cols-x.length)/2)))+x)};
+  ctr(String(b.name||'').slice(0,cols));
+  if(b.address)wrap(b.address,cols).forEach(ctr);
+  if(b.phone)ctr('Tel: '+b.phone);
+  L.push('');ctr('RECEIPT');ctr((o.number||'')+'  '+(o.date||''));sep();
+  (o.items||[]).forEach(function(it){
+    wrap(it.name||'',cols).forEach(function(x){L.push(x)});
+    row('  '+fmtQty(it.unit||'pc',it.qty)+' x '+money(it.price),String(money((Number(it.price)||0)*(Number(it.qty)||0))));
+  });
+  sep();
+  if(o.discountAmt)row('Discount','-'+money(o.discountAmt));
+  row('TOTAL',String(money(o.total)));
+  L.push('Paid: '+(o.payMethod||o.method||'-'));
+  if(o.receipt)L.push('Ref: '+o.receipt);
+  if(o.cashTendered){row('Cash',String(money(o.cashTendered)));row('Change',String(money(o.cashChange||0)))}
+  if(o.servedBy)L.push('Served by: '+o.servedBy.name);
+  L.push('');ctr('Thank you!');ctr(b.name||'');
+  const mm=(S.receiptWidth==='58')?48:72;
+  const html='<!DOCTYPE html><html><head><meta charset="utf-8"><title>Receipt</title><style>@page{size:'+(mm+8)+'mm auto;margin:0}html,body{margin:0;padding:0}body{width:'+mm+'mm;padding:2mm 4mm;font:12px/1.25 "Courier New",monospace;color:#000}pre{margin:0;font:inherit;white-space:pre-wrap}</style></head><body><pre>'+esc(L.join('\n'))+'</pre></body></html>';
+  const f=document.createElement('iframe');
+  f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+  document.body.appendChild(f);
+  const d=f.contentWindow.document;d.open();d.write(html);d.close();
+  setTimeout(function(){try{f.contentWindow.focus();f.contentWindow.print()}catch(e){}setTimeout(function(){try{f.remove()}catch(e){}},60000)},250);
 }
 /* called after every completed sale */
 function autoPrintReceipt(o){
