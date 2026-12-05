@@ -12053,7 +12053,12 @@ setInterval(function(){
       navigator.serviceWorker.register('/sw.js',{scope:'/'}).then(function(reg){
         reg.addEventListener('updatefound',function(){var nw=reg.installing;if(!nw)return;
           nw.addEventListener('statechange',function(){if(nw.state==='activated'&&had)showUpd()})});
-        setInterval(function(){reg.update().catch(function(){})},3600000);
+        /* look for a new version on every load, whenever the app comes back to the front, and every 10 minutes */
+        var chk=function(){if(navigator.onLine)reg.update().catch(function(){})};
+        chk();
+        setInterval(chk,600000);
+        document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')chk()});
+        window.addEventListener('online',chk);
       }).catch(function(e){console.warn('SW register',e)});
     });
     var reloaded=false;
