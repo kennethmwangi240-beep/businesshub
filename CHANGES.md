@@ -1,3 +1,16 @@
+# One job per page - repeated figures removed
+
+- **Dashboard**: the only place for total sales / income / expenses / net profit (+ debts, supplier balances, recent invoices, low stock & expiry). Removed gross profit, stock value (Stock page), purchases, worker performance (Worker performance page), AI insights (AI assistant), and branch performance unless you have more than one branch.
+- **Wallet & trends**: charts only (daily/weekly/monthly/yearly). Duplicate totals cards removed.
+- **Analysis**: predictions only (margin signal, monthly target, best/slow sellers, predicted stock-outs, what to do). Removed repeated sales/expenses/refunds/net cards, the low-stock list and best-worker card.
+- **Finance**: the ledger of income and expenses only. Removed totals cards and weekly/monthly charts.
+- Reports left as the printable period statement.
+
+# Easier-to-read receipt, silent-print help, update check
+
+- Receipt: larger text, fixed-width column centred on the page (no longer squeezed to the left), more spacing between sections.
+- Settings > Thermal receipt printer: "Print without choosing the printer every time" guide (default printer + --kiosk-printing shortcut, or Zadig/WinUSB), plus App version and an "Update app now" button that clears the cached copy and reloads.
+
 # Automatic updates for every client
 
 - `sw.js` is served with a cache name derived from the app files, so each deployment is detected by clients with no manual version bump; clients check on every load, when the app returns to the front, when back online and every 10 minutes, then reload themselves (or show the update bar if a sale/form is open).
