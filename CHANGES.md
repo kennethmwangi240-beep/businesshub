@@ -1,3 +1,16 @@
+# Sell a box, a packet or single tablets
+
+- New units: Packet / strip, Tablet, Capsule. A product can now be a box of N packets of M tablets (e.g. 3 x 10 = 30): the cashier picks Box / Packet / Tablets on the cart line and types any quantity (e.g. 6 tablets). Stock is deducted exactly (6 tablets = 0.2 box) and shown as "4 pack + 2 pkt + 4 tabs".
+- Prices default to box price / packets / tablets; optional own price per packet and per tablet (Products form and table).
+- Add-product form: "Sell in parts" block (packets per box, tablets per packet, tablet/capsule/piece). Products table: new "Packet size / prices" column.
+- Stock arithmetic uses 6 decimals; the server uses the exact stock used sent with each sale, so custom prices no longer skew synced stock.
+
+# Connected barcode scanner (same path as the printer)
+
+- Settings > Barcode scanner: **Connect USB (HID) scanner** / **Connect serial / Bluetooth scanner** / **Forget scanner**. Connect once; it reconnects automatically when plugged in or switched on, with a live status line.
+- Scans from a connected scanner go through the same routing as keyboard-type scanners: POS adds to the cart, Purchases adds to the list, Stock opens the product, Products fills the focused barcode box or registers a new item, receipt QR opens the sale. Works with no field focused.
+- Nothing else changes: keyboard-type scanners still work, typed text is never taken, and when a window (modal) is open a scan stays in that window's own field instead of being swallowed. The printer's serial auto-connect now skips the scanner's port.
+
 # One job per page - repeated figures removed
 
 - **Dashboard**: the only place for total sales / income / expenses / net profit (+ debts, supplier balances, recent invoices, low stock & expiry). Removed gross profit, stock value (Stock page), purchases, worker performance (Worker performance page), AI insights (AI assistant), and branch performance unless you have more than one branch.

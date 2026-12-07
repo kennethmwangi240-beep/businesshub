@@ -352,7 +352,8 @@ function applyNewOrderStock(products, newOrders, conflicts, now) {
       const p = byId.get(it.product_id);
       if (!p) return;
       const lp = Number(it.listPrice);
-      const used = (lp > 0 ? Number(it.qty) * Number(it.price) / lp : Number(it.qty)) || 0;
+      // the client sends the exact stock used (unit-aware); older clients fall back to the price ratio
+      const used = (Number(it.stockUsed) > 0 ? Number(it.stockUsed) : (lp > 0 ? Number(it.qty) * Number(it.price) / lp : Number(it.qty))) || 0;
       if (!(used > 0)) return;
       const before = Number(p.stock) || 0;
       const after = before - used;
@@ -371,7 +372,7 @@ function applyNewOrderStock(products, newOrders, conflicts, now) {
           status: 'open'
         });
       }
-      p.stock = Math.max(0, Math.round(after * 10000) / 10000);
+      p.stock = Math.max(0, Math.round(after * 1000000) / 1000000);
     });
   });
   return products;
@@ -1396,7 +1397,7 @@ async function handleApi(req, res, pathname) {
                   if (!ip || !ip.id) return;
                   const cur = byId.get(ip.id);
                   if (cur) {
-                    ['name', 'price', 'cost', 'sku', 'barcode', 'unit', 'packQty', 'packUnit', 'category', 'sub', 'image', 'reorder', 'batch', 'expiry', 'active'].forEach((f) => {
+                    ['name', 'price', 'cost', 'sku', 'barcode', 'unit', 'packQty', 'packUnit', 'subQty', 'subUnit', 'priceSub', 'priceContent', 'category', 'sub', 'image', 'reorder', 'batch', 'expiry', 'active'].forEach((f) => {
                       if (ip[f] !== undefined) cur[f] = ip[f];
                     });
                   } else {
