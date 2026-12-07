@@ -2398,7 +2398,10 @@ const UNIT_OPTIONS=[
   {id:'bag',label:'Bag',suffix:'bag',step:1,whole:true},
   {id:'pair',label:'Pair',suffix:'pair',step:1,whole:true},
   {id:'carton',label:'Carton',suffix:'carton',step:1,whole:true},
-  {id:'bundle',label:'Bundle',suffix:'bundle',step:1,whole:true}
+  {id:'bundle',label:'Bundle',suffix:'bundle',step:1,whole:true},
+  {id:'strip',label:'Packet / strip (inside a box)',suffix:'pkt',step:1,whole:true},
+  {id:'tablet',label:'Tablet',suffix:'tabs',step:1,whole:true},
+  {id:'capsule',label:'Capsule',suffix:'caps',step:1,whole:true}
 ];
 
 
@@ -2411,6 +2414,12 @@ function productPackUnit(p){
   if(p&&p.packUnit)return unitMeta(p.packUnit).id;
   return unitMeta(p&&p.unit||'pc').id;
 }
+/** Optional middle level: a box holds `packQty` tablets, made of packets of `subQty` tablets (e.g. 3 packets x 10 = 30). */
+function productSubQty(p){
+  const q=Number(p&&p.subQty),pk=productPackQty(p);
+  return (q>1&&pk>q+1e-9)?q:0;
+}
+function productSubUnit(p){return unitMeta((p&&p.subUnit)||'strip').id}
 function productPriceUnit(p){
   return unitMeta(p&&p.unit||'pc').id;
 }
@@ -2419,7 +2428,7 @@ const UNIT_TO_BASE={
   m:1, cm:0.01, sqm:1,
   g:1, kg:1000,
   ml:1, l:1000,
-  pc:1, pack:1, set:1, dozen:12, unit:1, job:1, hr:1, day:1, roll:1, bottle:1, tin:1, bag:1, pair:1, carton:1, bundle:1
+  pc:1, pack:1, set:1, dozen:12, unit:1, job:1, hr:1, day:1, roll:1, bottle:1, tin:1, bag:1, pair:1, carton:1, bundle:1, strip:1, tablet:1, capsule:1
 };
 function unitToBase(u){
   const id=unitMeta(u).id;
@@ -2446,6 +2455,11 @@ function sellFactor(p, sellUnit){
   const sellU=unitMeta(sellUnit||priceUnit).id;
   // Partial pack content: stock is whole packs (1.23 = 1 full + 0.23×packQty content units).
   // Even if the product "unit" was set to kg/m (same as packUnit), treat fractional stock as packs.
+  // box -> packets -> tablets: selling 1 packet uses subQty/packQty of a box
+  const subQ=productSubQty(p);
+  if(subQ>0&&sellU===productSubUnit(p)&&sellU!==packU&&sellU!==priceUnit){
+    return {factor:subQ/packQ,ok:true};
+  }
   if(packQ>1&&unitsCompatible(sellU,packU)){
     const f=unitToBase(sellU)/(packQ*unitToBase(packU));
     return {factor:f>0?f:1,ok:true};
@@ -2521,14 +2535,20 @@ function calcCartPricing(p, sellUnit, qty){
   const sellU=unitMeta(sellUnit||priceUnit).id;
   qty=normalizeQty(sellU,qty);
   const sf=sellFactor(p,sellU);
-  const unitPrice=money(listPrice*sf.factor);
+  let unitPrice=money(listPrice*sf.factor);
+  // optional own price for a packet / for one tablet (pharmacies usually round these up)
+  const subQ=productSubQty(p);
+  if(sellU!==priceUnit){
+    if(subQ>0&&sellU===productSubUnit(p)&&Number(p.priceSub)>0)unitPrice=money(p.priceSub);
+    else if(packQ>1&&sellU===packU&&Number(p.priceContent)>0)unitPrice=money(p.priceContent);
+  }
   const lineTotal=money(unitPrice*qty);
   return {unitPrice,lineTotal,qty,sellUnit:sellU,listPrice,priceUnit,packQ,packU,ok:sf.ok,factor:sf.factor};
 }
 /** Stock (in the product's own unit) used by selling qty of sellUnit */
 function stockNeeded(p, sellUnit, qty){
   const sf=sellFactor(p,sellUnit||productPriceUnit(p));
-  return Math.round((Number(qty)||0)*sf.factor*10000)/10000;
+  return Math.round((Number(qty)||0)*sf.factor*1000000)/1000000;
 }
 /** Units the cashier may sell this product in: its own unit + the pack-content unit family */
 function sellUnitOptions(p){
@@ -2536,6 +2556,7 @@ function sellUnitOptions(p){
   const ids=new Set([base]);
   const packQ=productPackQty(p),packU=productPackUnit(p);
   if(packQ!==1||packU!==base)ids.add(packU);
+  if(productSubQty(p)>0)ids.add(productSubUnit(p));
   const out=UNIT_OPTIONS.filter(u=>[...ids].some(i=>unitsCompatible(u.id,i)));
   return out.length?out:UNIT_OPTIONS.filter(u=>u.id===base);
 }
@@ -2549,16 +2570,29 @@ function stockLabel(p,short){
   const base=productPriceUnit(p);
   const packUs=unitSuffix(u);
   const baseUs=unitSuffix(base);
-  // Pack with content units (bag of 100 kg, roll of 100 m, etc.)
+  // Pack with content units (bag of 100 kg, roll of 100 m, box of 3 packets x 10 tablets, etc.)
   if(q>1){
     let whole=Math.floor(st+1e-9);
-    let rem=Math.round((st-whole)*q*1000)/1000;
+    let rem=(st-whole)*q;
+    const rr=Math.round(rem);
+    rem=Math.abs(rem-rr)<0.02?rr:Math.round(rem*1000)/1000;   // tolerate tiny rounding from 1/30 style fractions
     if(rem>=q-1e-9){whole+=1;rem=0}
+    const sq=productSubQty(p);
+    if(sq>0){
+      const subU=unitSuffix(productSubUnit(p));
+      const pk=Math.floor(rem/sq+1e-9),tb=Math.round((rem-pk*sq)*1000)/1000;
+      const parts=[];
+      if(whole>0)parts.push(whole+' '+(baseUs||'box'));
+      if(pk>0)parts.push(pk+' '+subU+(short?'':(pk>1?'s':'')));
+      if(tb>0)parts.push(fmtStock(tb)+' '+packUs);
+      if(!parts.length)return '0';
+      return short?parts.join(' + '):parts.join(' + ')+(rem>0?' left':'');
+    }
     if(rem<=1e-9){
       return short?(String(whole)+(baseUs&&baseUs!==packUs?' '+baseUs:'')): (String(whole)+' full'+(base!==u?' '+baseUs:''));
     }
     // "1 + 23 kg" / "1 full + 23 kg left"
-    if(short)return whole+' + '+fmtStock(rem)+' '+packUs;
+    if(short)return (whole>0?whole+' + ':'0 + ')+fmtStock(rem)+' '+packUs;
     return whole+' full + '+fmtStock(rem)+' '+packUs+' left';
   }
   return fmtStock(st)+(baseUs?' '+baseUs:'');
@@ -2619,7 +2653,7 @@ function unitSelectHtml(name, selected, attrs){
 }
 
 const UNIT_ALIASES={metre:'m',meter:'m',metres:'m',meters:'m',mtr:'m',mtrs:'m',gram:'g',grams:'g',kilo:'kg',kilos:'kg',kilogram:'kg',kilograms:'kg',
-  litre:'l',liter:'l',litres:'l',liters:'l',millilitre:'ml',milliliter:'ml',piece:'pc',pieces:'pc',pcs:'pc',each:'pc',box:'pack',packet:'pack',packs:'pack',
+  litre:'l',liter:'l',litres:'l',liters:'l',millilitre:'ml',milliliter:'ml',piece:'pc',pieces:'pc',pcs:'pc',each:'pc',box:'pack',packs:'pack',strips:'strip',blister:'strip',tablets:'tablet',tabs:'tablet',tab:'tablet',capsules:'capsule',caps:'capsule',
   bottles:'bottle',bags:'bag',rolls:'roll',tins:'tin',pairs:'pair',cartons:'carton',bundles:'bundle',hour:'hr',hours:'hr','sq m':'sqm','sq.m':'sqm',service:'job',sets:'set',dozens:'dozen'};
 function unitMeta(u){
   const s=String(u==null||u===''?'pc':u).toLowerCase().trim().replace(/^per\s+/,'');
@@ -2667,7 +2701,7 @@ const UNIT_FACTOR={
   sqm:{d:'area',f:1},
   pc:{d:'count',f:1},pack:{d:'count',f:1},set:{d:'count',f:1},dozen:{d:'count',f:12},
   unit:{d:'count',f:1},job:{d:'count',f:1},hr:{d:'time',f:1},day:{d:'time',f:24},
-  roll:{d:'roll',f:1},bottle:{d:'bottle',f:1},tin:{d:'tin',f:1},bag:{d:'bag',f:1},pair:{d:'pair',f:1},carton:{d:'carton',f:1},bundle:{d:'bundle',f:1}
+  strip:{d:'strip',f:1},tablet:{d:'tablet',f:1},capsule:{d:'capsule',f:1},roll:{d:'roll',f:1},bottle:{d:'bottle',f:1},tin:{d:'tin',f:1},bag:{d:'bag',f:1},pair:{d:'pair',f:1},carton:{d:'carton',f:1},bundle:{d:'bundle',f:1}
 };
 function unitFactor(u){const id=unitMeta(u).id;return UNIT_FACTOR[id]||{d:'count',f:1}}
 /** How many `to` units equal `qty` of `from` units (null if incompatible) */
@@ -4394,7 +4428,7 @@ async function pullOnlineOrders(){
         if(o.status==='CANCELLED')return;
         (o.items||[]).forEach(function(it){
           const p=(lb.products||[]).find(x=>x.id===it.product_id);if(!p)return;
-          p.stock=Math.max(0,Math.round(((Number(p.stock)||0)-stockNeeded(p,it.unit||productPriceUnit(p),Number(it.qty)||0))*10000)/10000);
+          p.stock=Math.max(0,Math.round(((Number(p.stock)||0)-stockNeeded(p,it.unit||productPriceUnit(p),Number(it.qty)||0))*1000000)/1000000);
         });
       });
       ['orderN','onlineN'].forEach(k=>{lb[k]=Math.max(Number(lb[k])||0,Number(rb[k])||0)});
@@ -6439,6 +6473,7 @@ function secProducts(b,a){
     <td class="px-2 py-2"><input type="number" data-ppack="${p.id}" value="${p.packQty!=null?p.packQty:1}" step="0.01" class="w-16 border rounded-lg px-1 py-1 text-xs" title="Pack size"/><select data-ppacku="${p.id}" class="border rounded-lg px-1 py-1 text-xs max-w-[70px]">
       ${UNIT_OPTIONS.map(u=>`<option value="${u.id}" ${productPackUnit(p)===u.id?'selected':''}>${esc(u.suffix)}</option>`).join('')}
     </select></td>
+    <td class="px-2 py-2 whitespace-nowrap"><input type="number" data-psubq="${p.id}" value="${p.subQty>0?p.subQty:''}" step="1" min="0" class="w-14 border rounded-lg px-1 py-1 text-xs" placeholder="per pkt" title="Units in ONE packet inside the box (e.g. 10 tablets). Leave empty if the box has no packets."/><input type="number" data-pprsub="${p.id}" value="${p.priceSub>0?p.priceSub:''}" step="any" min="0" class="w-16 border rounded-lg px-1 py-1 text-xs mt-1 block" placeholder="KES/pkt" title="Optional price of one packet"/><input type="number" data-pprcon="${p.id}" value="${p.priceContent>0?p.priceContent:''}" step="any" min="0" class="w-16 border rounded-lg px-1 py-1 text-xs mt-1 block" placeholder="KES/tab" title="Optional price of one tablet / piece inside the box"/></td>
     <td class="px-2 py-2"><input type="number" data-price="${p.id}" step="any" min="0" value="${p.price}" class="w-20 border rounded-lg px-2 py-1 text-sm" title="Unit price"/></td>
     <td class="px-2 py-2"><input type="number" data-pcost="${p.id}" value="${p.cost!=null?p.cost:''}" class="w-20 border rounded-lg px-2 py-1 text-sm" placeholder="Cost"/></td>
     <td class="px-2 py-2"><div class="text-sm mb-1">${stockLabelHtml(p)}</div><input type="number" data-stock="${p.id}" step="any" min="0" value="${fmtStock(p.stock)}" class="w-20 border rounded-lg px-2 py-1 text-xs text-slate-600" title="Packs (e.g. 1.23 = 1 full + 0.23 pack)"/></td>
@@ -6484,6 +6519,14 @@ function secProducts(b,a){
         <option value="">Pack size unit (e.g. Metre)</option>
         ${UNIT_OPTIONS.map(u=>`<option value="${u.id}">${esc(u.label)}</option>`).join('')}
       </select>
+      <div class="col-span-full rounded-xl border border-teal-200 bg-teal-50/50 p-3 grid sm:grid-cols-3 gap-2">
+        <p class="col-span-full text-xs text-slate-600"><b>Sell in parts (pharmacy etc.)</b> - e.g. a box with 3 packets of 10 tablets: set the unit above to <i>Pack / box</i>, the price above to the box price, then fill this. You can then sell a whole box, a packet or any number of tablets. Leave empty if not needed.</p>
+        <input name="boxPackets" type="number" step="1" min="0" placeholder="Packets per box (e.g. 3)" class="border rounded-xl px-3 py-2"/>
+        <input name="perPacket" type="number" step="1" min="0" placeholder="Tablets per packet (e.g. 10)" class="border rounded-xl px-3 py-2"/>
+        <select name="partUnit" class="border rounded-xl px-3 py-2"><option value="tablet">Tablets</option><option value="capsule">Capsules</option><option value="pc">Pieces</option></select>
+        <input name="priceSub" type="number" step="0.01" min="0" placeholder="Price per packet (optional, else box price / packets)" class="border rounded-xl px-3 py-2 sm:col-span-2"/>
+        <input name="priceContent" type="number" step="0.01" min="0" placeholder="Price per tablet (optional)" class="border rounded-xl px-3 py-2"/>
+      </div>
       <input name="cost" type="number" step="0.01" placeholder="Cost (per unit)" class="border rounded-xl px-3 py-2"/>
       <input name="stock" type="number" step="0.01" placeholder="Opening stock (in unit)" class="border rounded-xl px-3 py-2"/>
       <input name="reorder" type="number" placeholder="Reorder level" class="border rounded-xl px-3 py-2"/>
@@ -6529,9 +6572,9 @@ function secProducts(b,a){
   <input id="prodSearch" type="search" placeholder="Search name, SKU, barcode, category…" value="${esc(S.prodSearch||'')}" class="w-full border rounded-xl px-3 py-2 bg-white"/>
   <div class="bg-white rounded-2xl border overflow-x-auto"><table class="w-full text-sm min-w-[900px]">
     <thead class="bg-slate-50 text-left text-slate-500 text-xs"><tr>
-      <th class="px-2 py-3">Img</th><th class="px-2 py-3">Name</th><th class="px-2 py-3">SKU</th><th class="px-2 py-3">Barcode</th><th class="px-2 py-3">Sub</th><th class="px-2 py-3" title="The whole item you stock and price, e.g. roll / pc / bag">Whole item unit</th><th class="px-2 py-3" title="What ONE whole item contains, e.g. 100 + m">Pack size · unit</th><th class="px-2 py-3" title="Price of ONE whole item">Price per whole item</th><th class="px-2 py-3">Cost</th><th class="px-2 py-3">Stock</th><th class="px-2 py-3">Batch</th><th class="px-2 py-3">Expiry</th><th></th>
+      <th class="px-2 py-3">Img</th><th class="px-2 py-3">Name</th><th class="px-2 py-3">SKU</th><th class="px-2 py-3">Barcode</th><th class="px-2 py-3">Sub</th><th class="px-2 py-3" title="The whole item you stock and price, e.g. roll / pc / bag">Whole item unit</th><th class="px-2 py-3" title="What ONE whole item contains, e.g. 100 + m">Pack size · unit</th><th class="px-2 py-3" title="Optional: units per packet inside a box, price per packet, price per tablet">Packet size · prices</th><th class="px-2 py-3" title="Price of ONE whole item">Price per whole item</th><th class="px-2 py-3">Cost</th><th class="px-2 py-3">Stock</th><th class="px-2 py-3">Batch</th><th class="px-2 py-3">Expiry</th><th></th>
     </tr></thead>
-    <tbody>${rows||'<tr><td colspan="11" class="p-8 text-center text-slate-400">Empty catalog</td></tr>'}</tbody>
+    <tbody>${rows||'<tr><td colspan="12" class="p-8 text-center text-slate-400">Empty catalog</td></tr>'}</tbody>
   </table></div>
   </div>`;
 }
@@ -7796,6 +7839,16 @@ function secSettings(b,a){
       <p>2. Scan that configuration barcode once. From then on each scan ends with Enter, so the code goes straight to the next cart line or product.</p>
       <p>3. Test below. Even without the suffix the app detects a fast scan and submits it for you.</p>
     </div>
+    <div class="rounded-xl border p-3 mb-3">
+      <p class="text-sm font-medium mb-1">Connected scanner <span class="text-xs font-normal text-slate-500">(only for scanners in USB HID-POS or serial / Bluetooth mode)</span></p>
+      <p id="scdStatus" class="text-sm mb-2"></p>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" id="scdHid" class="px-3 py-2 rounded-xl border text-sm font-medium">Connect USB (HID) scanner</button>
+        <button type="button" id="scdSerial" class="px-3 py-2 rounded-xl border text-sm font-medium">Connect serial / Bluetooth scanner</button>
+        <button type="button" id="scdForget" class="px-3 py-2 rounded-xl border text-sm text-red-700">Forget scanner</button>
+      </div>
+      <p class="text-xs text-slate-500 mt-2">Connect once and pick the scanner. After that it reconnects by itself every time it is plugged in or switched on, and each scan goes to the right product on the screen you are on, even if no field is selected. Normal typing and every other function are untouched.</p>
+    </div>
     <label class="flex items-center gap-2 text-sm mb-1"><input type="checkbox" id="scanOn" ${scanCfg().on?'checked':''}/> Scanner detection on</label>
     <label class="flex items-center gap-2 text-sm mb-3"><input type="checkbox" id="scanBeep" ${scanCfg().beep?'checked':''}/> Beep on scan</label>
     <div id="scanTest" class="rounded-xl border-2 border-dashed p-3 text-sm text-slate-500">Scan any barcode now to test your scanner...</div>
@@ -8992,7 +9045,10 @@ const requireWorkerSalePw=document.getElementById('requireWorkerSalePw');
     };
     cartDiscount.onchange=()=>{S.cartDiscount=cartDiscountAmt();safeRender()};
   }
-  tpUI();scanStatUI();
+  tpUI();scanStatUI();scdUI();
+  const sdH=document.getElementById('scdHid');if(sdH)sdH.onclick=()=>scdConnectHid().catch(e=>{if(!/No device selected|cancel/i.test(String(e&&e.message)))alert('Scanner: '+(e&&e.message||e))});
+  const sdS=document.getElementById('scdSerial');if(sdS)sdS.onclick=()=>scdConnectSerial().catch(e=>{if(!/No port selected|cancel/i.test(String(e&&e.message)))alert('Scanner: '+(e&&e.message||e))});
+  const sdF=document.getElementById('scdForget');if(sdF)sdF.onclick=()=>scdForget().then(()=>toast('Scanner forgotten'));
   const scanOn=document.getElementById('scanOn');
   if(scanOn)scanOn.onchange=()=>{scanSave(Object.assign(scanCfg(),{on:scanOn.checked}));toast(scanOn.checked?'Scanner detection on':'Scanner detection off')};
   const scanBeepEl=document.getElementById('scanBeep');
@@ -9175,7 +9231,7 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.getAttribut
     const b=biz();const o=(b.orders||[]).find(x=>x.id===S.viewInvoiceId);if(!o||o.status==='REFUNDED')return;
     (o.items||[]).forEach(it=>{
       const p=(b.products||[]).find(x=>x.id===it.product_id||x.name===it.name);
-      if(p)p.stock=Math.round(((Number(p.stock)||0)+stockNeeded(p,it.unit||productPriceUnit(p),Number(it.qty)||0))*10000)/10000;
+      if(p)p.stock=Math.round(((Number(p.stock)||0)+stockNeeded(p,it.unit||productPriceUnit(p),Number(it.qty)||0))*1000000)/1000000;
     });
     o.status='REFUNDED';o.refundedAt=today();
     saveBiz(b);pushAudit('refund',o.number,{ref:o.number,pub:'sale refunded'});toast('Refunded · stock restored');render();
@@ -9737,8 +9793,8 @@ render();
     for(const c of b.cart){const p=b.products.find(x=>x.id===c.id);if(!p||!hasEnoughStock(p,c.unit||productPriceUnit(p),c.qty)){alert('Not enough stock for '+(c.name||'')+' — available '+stockLabel(p));return null}}
     let total=cartTotal();const subtotal=cartSubtotal();const discountAmt=cartDiscountAmt();
     b.orderN=(b.orderN||0)+1;
-    const items=b.cart.map(c=>({name:c.name,qty:c.qty,price:c.price,product_id:c.id,unit:c.unit||'pc',listPrice:c.listPrice,packQty:c.packQty,packUnit:c.packUnit}));
-    b.cart.forEach(c=>{const p=b.products.find(x=>x.id===c.id);if(p)p.stock=Math.max(0,Math.round(((p.stock||0)-stockNeeded(p,c.unit,c.qty))*10000)/10000)});
+    const items=b.cart.map(c=>{const pp=b.products.find(x=>x.id===c.id);return {name:c.name,qty:c.qty,price:c.price,product_id:c.id,unit:c.unit||'pc',listPrice:c.listPrice,packQty:c.packQty,packUnit:c.packUnit,stockUsed:pp?stockNeeded(pp,c.unit||productPriceUnit(pp),c.qty):undefined}});
+    b.cart.forEach(c=>{const p=b.products.find(x=>x.id===c.id);if(p)p.stock=Math.max(0,Math.round(((p.stock||0)-stockNeeded(p,c.unit,c.qty))*1000000)/1000000)});
     const fulfillEl=document.querySelector('input[name="fulfill"]:checked');
     const fulfillment=(fulfillEl&&fulfillEl.value)||'pickup';
     const delivAddr=(document.getElementById('delivAddr')||{}).value||'';
@@ -9871,6 +9927,9 @@ render();
     document.querySelectorAll('[data-punit]').forEach(sel=>{const p=b.products.find(x=>x.id===sel.getAttribute('data-punit'));if(p&&sel.value&&sel.closest('#regProductForm')==null&&p.unit!==sel.value){p.unit=sel.value;p.reviewed=true}});
     document.querySelectorAll('[data-ppack]').forEach(inp=>{const p=b.products.find(x=>x.id===inp.getAttribute('data-ppack'));if(p){const q=Number(inp.value);const nq=q>0?q:1;if(p.packQty!==nq){p.packQty=nq;p.reviewed=true}}});
     document.querySelectorAll('[data-ppacku]').forEach(sel=>{const p=b.products.find(x=>x.id===sel.getAttribute('data-ppacku'));if(p&&sel.value&&p.packUnit!==sel.value){p.packUnit=sel.value;p.reviewed=true}});
+    document.querySelectorAll('[data-psubq]').forEach(inp=>{const p=b.products.find(x=>x.id===inp.getAttribute('data-psubq'));if(p){const q=Number(inp.value)||0;if(q>1&&productPackQty(p)>q){if(p.subQty!==q){p.subQty=q;p.subUnit=p.subUnit||'strip';p.reviewed=true}}else if(p.subQty){delete p.subQty;delete p.subUnit;p.reviewed=true}}});
+    document.querySelectorAll('[data-pprsub]').forEach(inp=>{const p=b.products.find(x=>x.id===inp.getAttribute('data-pprsub'));if(p){const v=Number(inp.value);if(v>0)p.priceSub=v;else if(p.priceSub!=null)delete p.priceSub}});
+    document.querySelectorAll('[data-pprcon]').forEach(inp=>{const p=b.products.find(x=>x.id===inp.getAttribute('data-pprcon'));if(p){const v=Number(inp.value);if(v>0)p.priceContent=v;else if(p.priceContent!=null)delete p.priceContent}});
     // an unset pack always follows the whole-item unit
     b.products.forEach(p=>{if(!(Number(p.packQty)>1))p.packUnit=p.unit||'pc'});
     document.querySelectorAll('[data-psku]').forEach(inp=>{const p=b.products.find(x=>x.id===inp.getAttribute('data-psku'));if(p)p.sku=(inp.value||'').trim()});
@@ -10100,7 +10159,7 @@ render();
     if(!confirm('Cancel this online order and restore stock?'))return;
     const b=biz();const o=b.orders.find(x=>x.id===btn.getAttribute('data-cancel-online'));
     if(!o||o.status==='CANCELLED')return;
-    (o.items||[]).forEach(it=>{const p=b.products.find(x=>x.id===it.product_id);if(p)p.stock=Math.round(((p.stock||0)+stockNeeded(p,it.unit||p.unit,it.qty||0))*10000)/10000});
+    (o.items||[]).forEach(it=>{const p=b.products.find(x=>x.id===it.product_id);if(p)p.stock=Math.round(((p.stock||0)+stockNeeded(p,it.unit||p.unit,it.qty||0))*1000000)/1000000});
     o.status='CANCELLED';saveBiz(b);render();toast('Order cancelled · stock restored')});
 
 
@@ -10926,7 +10985,7 @@ render();
       o.orderStatus=sel.value;
       if(sel.value==='DELIVERED'){o.status=o.status==='CREDIT'?o.status:'PAID';o.paymentStatus=o.paymentStatus||'PAID'}
       if(sel.value==='CANCELLED'&&o.status!=='CANCELLED'){
-        (o.items||[]).forEach(it=>{const p=(b.products||[]).find(x=>x.id===it.product_id);if(p)p.stock=Math.round(((Number(p.stock)||0)+stockNeeded(p,it.unit||productPriceUnit(p),Number(it.qty)||0))*10000)/10000});
+        (o.items||[]).forEach(it=>{const p=(b.products||[]).find(x=>x.id===it.product_id);if(p)p.stock=Math.round(((Number(p.stock)||0)+stockNeeded(p,it.unit||productPriceUnit(p),Number(it.qty)||0))*1000000)/1000000});
         o.status='CANCELLED';
       }
       saveBiz(b);toast('Order '+o.number+' → '+sel.value);render();
@@ -11004,10 +11063,15 @@ render();
     const barcode=String(fd.get('barcode')||'').trim()||genBarcode(biz());
     const stock=Number(fd.get('stock'))||0;
     const unit=String(fd.get('unit')||'pc').trim()||'pc';
-    const packQty=Number(fd.get('packQty'))||1;
-    const packUnit=String(fd.get('packUnit')||unit).trim()||unit;
+    let packQty=Number(fd.get('packQty'))||1;
+    let packUnit=String(fd.get('packUnit')||unit).trim()||unit;
+    let subQty=0,subUnit='';
+    const bp=Number(fd.get('boxPackets'))||0,pp=Number(fd.get('perPacket'))||0;
+    if(bp>0&&pp>0){packQty=bp*pp;packUnit=String(fd.get('partUnit')||'tablet');subQty=bp>1?pp:0;subUnit='strip'}
+    else if(pp>0&&packQty>1&&pp<packQty){subQty=pp;subUnit='strip'}
     const p={
-      id:uid(),name,sku,barcode,unit,packQty,packUnit,
+      id:uid(),name,sku,barcode,unit,packQty,packUnit,subQty:subQty||undefined,subUnit:subUnit||undefined,
+      priceSub:Number(fd.get('priceSub'))>0?Number(fd.get('priceSub')):undefined,priceContent:Number(fd.get('priceContent'))>0?Number(fd.get('priceContent')):undefined,
       category:String(fd.get('category')||'').trim()||(b.categories&&b.categories[0])||'General',
       sub:String(fd.get('sub')||'').trim()||'Custom',
       price:Number(fd.get('price'))||0,
@@ -11533,7 +11597,9 @@ async function tpAuto(announce){
   }catch(e){console.warn('tp hid',e)}
   try{
     if(!found&&navigator.serial&&c.kind==='serial'){
-      const ports=await navigator.serial.getPorts();
+      let ports=await navigator.serial.getPorts();
+      const sc=scanCfg().dev;
+      if(sc&&sc.kind==='serial'&&sc.vid!=null)ports=ports.filter(function(pt){const i=pt.getInfo?pt.getInfo():{};return !(i.usbVendorId===sc.vid&&i.usbProductId===sc.pid)});
       if(ports.length){tpUseSerial(ports[0]);found=true}
     }
   }catch(e){console.warn('tp serial',e)}
@@ -11760,6 +11826,7 @@ function scanLooksFast(){const n=SCAN.buf.length;if(n<2)return false;return (SCA
 function scanStatUI(){
   const el=document.getElementById('scanTest');if(!el)return;const s=SCAN.stat;
   if(!s){el.innerHTML='Scan any barcode now to test your scanner...';return}
+  if(s.suffix==='device'){el.innerHTML='<div class="text-slate-800"><b class="text-base">'+esc(s.code)+'</b></div><div class="text-xs mt-1">'+s.len+' characters · <span class="text-emerald-700 font-semibold">received from the connected scanner ✓</span></div>';return}
   const suf=s.suffix==='Enter'?'<span class="text-emerald-700 font-semibold">Enter suffix detected ✓</span>':(s.suffix==='Tab'?'<span class="text-emerald-700 font-semibold">Tab suffix detected ✓</span>':'<span class="text-amber-700 font-semibold">No Enter suffix - handled automatically. For best results scan the "Enter suffix" setting barcode from your scanner manual.</span>');
   el.innerHTML='<div class="text-slate-800"><b class="text-base">'+esc(s.code)+'</b></div><div class="text-xs mt-1">'+s.len+' characters in '+s.ms+' ms · '+suf+'</div>';
 }
@@ -11783,6 +11850,8 @@ function scanDone(suffix){
     ae.value=code;try{ae.dispatchEvent(new Event('input',{bubbles:true}));ae.dispatchEvent(new Event('change',{bubbles:true}))}catch(e){}
     scanBeep(true);scanStatUI();scanAdvance(ae);return;
   }
+  // a window (payment, edit form...) is open: leave what the scanner typed in its field, nothing is lost
+  if(scanModalOpen()){scanStatUI();return}
   // the burst was also typed into whatever field had focus (search box...): take it back out
   if(isField&&typeof ae.value==='string'&&ae.value.endsWith(code)){
     ae.value=ae.value.slice(0,ae.value.length-code.length);
@@ -11811,6 +11880,129 @@ document.addEventListener('keydown',scanKeydown,true);
 document.addEventListener('keydown',function(e){
   if(e.key==='Enter'&&!e.defaultPrevented&&e.target&&e.target.getAttribute&&e.target.hasAttribute('data-scan-target')){e.preventDefault();scanAdvance(e.target)}
 });
+/* ===== Connected barcode scanner (USB HID-POS or serial / Bluetooth SPP) - same connect-once, auto-reconnect path as the printer =====
+   Keyboard-type scanners need no connection (handled above). A scanner in HID-POS or serial mode sends its data to the page
+   directly instead of typing it, so it works whichever field or screen is focused and never touches the keyboard. */
+const SCD={kind:null,port:null,hid:null,reader:null,name:'',buf:'',timer:null,busy:false};
+function scdConnected(){return !!(SCD.port||SCD.hid)}
+function scdUI(){
+  const el=document.getElementById('scdStatus');if(!el)return;
+  if(scdConnected())el.innerHTML='<span class="text-emerald-700 font-semibold">● Connected</span> - '+esc(SCD.name||'Scanner')+' ('+(SCD.kind==='hid'?'USB HID':'serial / Bluetooth')+')';
+  else{const d=scanCfg().dev;el.innerHTML=d?'<span class="text-amber-700">○ Saved scanner not detected - plug it in / switch it on</span>':'<span class="text-slate-500">No connected scanner (keyboard-type scanners work without this)</span>'}
+}
+function scdFeed(text){
+  const c=scanCfg();
+  for(let i=0;i<text.length;i++){
+    const ch=text[i];
+    if(ch==='\r'||ch==='\n'||ch==='\t'){scdFlush();continue}
+    if(ch>=' '&&ch<='~')SCD.buf+=ch;
+  }
+  clearTimeout(SCD.timer);
+  if(SCD.buf.length)SCD.timer=setTimeout(scdFlush,140); // scanner without a CR/LF suffix
+}
+function scdFlush(){
+  clearTimeout(SCD.timer);
+  const code=String(SCD.buf||'').trim();SCD.buf='';
+  if(code.length>=3)scanFromDevice(code);
+}
+/* one barcode from a connected scanner: fill a focused scan field, otherwise route it like any other scan */
+function scanFromDevice(code){
+  SCAN.stat={code:code,len:code.length,suffix:'device',ms:0,at:Date.now()};
+  const ae=document.activeElement;
+  const isField=!!ae&&(ae.tagName==='INPUT'||ae.tagName==='TEXTAREA')&&ae.type!=='checkbox'&&ae.type!=='radio';
+  if(isField&&ae.hasAttribute('data-scan-target')){
+    ae.value=code;try{ae.dispatchEvent(new Event('input',{bubbles:true}));ae.dispatchEvent(new Event('change',{bubbles:true}))}catch(e){}
+    scanBeep(true);scanStatUI();scanAdvance(ae);return;
+  }
+  scanStatUI();
+  if(!scanCfg().on)return;
+  try{scanRoute(code)}catch(e){console.error('scanRoute',e)}
+}
+/* HID-POS report -> barcode text: drop the report header, an AIM prefix like ]E0, and keep the printable data */
+function scdHidText(bytes){
+  let t='';for(let i=0;i<bytes.length;i++){const v=bytes[i];if(v>=32&&v<=126)t+=String.fromCharCode(v);else if(t&&(v===13||v===10||v===0))break}
+  t=t.replace(/^\][A-Za-z][0-9A-Za-z]/,'');
+  return t;
+}
+async function scdUseHid(dev){
+  try{
+    if(!dev.opened)await dev.open();
+    SCD.hid=dev;SCD.port=null;SCD.kind='hid';SCD.name=dev.productName||'USB scanner';
+    if(!dev._bhScd){dev._bhScd=true;dev.addEventListener('inputreport',function(ev){
+      const t=scdHidText(new Uint8Array(ev.data.buffer,ev.data.byteOffset,ev.data.byteLength));
+      if(t){SCD.buf=t;scdFlush()}
+    })}
+    scdUI();return true;
+  }catch(e){console.warn('scd hid',e);return false}
+}
+async function scdUseSerial(port){
+  if(SCD.busy)return false;SCD.busy=true;
+  try{
+    try{await port.open({baudRate:Number(scanCfg().scdBaud)||9600})}catch(e){if(!/already open/i.test(String(e&&e.message)))throw e}
+    SCD.port=port;SCD.hid=null;SCD.kind='serial';SCD.name='Serial / Bluetooth scanner';scdUI();
+    (async function(){
+      const dec=new TextDecoder();
+      while(port.readable&&SCD.port===port){
+        const rd=port.readable.getReader();SCD.reader=rd;
+        try{for(;;){const r=await rd.read();if(r.done)break;if(r.value)scdFeed(dec.decode(r.value,{stream:true}))}}
+        catch(e){break}
+        finally{try{rd.releaseLock()}catch(e){}}
+      }
+      if(SCD.port===port){SCD.port=null;scdUI()}
+    })();
+    return true;
+  }catch(e){console.warn('scd serial',e);SCD.port=null;return false}
+  finally{SCD.busy=false}
+}
+/* reconnect a scanner that was already allowed on this device (no prompt) */
+async function scdAuto(){
+  if(scdConnected())return true;
+  const d=scanCfg().dev;if(!d){scdUI();return false}
+  let ok=false;
+  try{
+    if(d.kind==='hid'&&navigator.hid){
+      const l=await navigator.hid.getDevices();
+      const dev=l.find(function(x){return x.vendorId===d.vid&&x.productId===d.pid});
+      if(dev)ok=await scdUseHid(dev);
+    }else if(d.kind==='serial'&&navigator.serial){
+      const l=(await navigator.serial.getPorts()).filter(function(pt){const i=pt.getInfo?pt.getInfo():{};return d.vid!=null?(i.usbVendorId===d.vid&&i.usbProductId===d.pid):false});
+      if(l.length)ok=await scdUseSerial(l[0]);
+    }
+  }catch(e){console.warn('scdAuto',e)}
+  scdUI();return ok;
+}
+async function scdConnectHid(){
+  if(!navigator.hid){alert('Connecting a scanner this way needs Chrome or Edge.');return}
+  const l=await navigator.hid.requestDevice({filters:[{usagePage:0x8C},{usagePage:0x8C,usage:0x02}]});
+  if(!l.length)return;
+  if(await scdUseHid(l[0])){scanSave(Object.assign(scanCfg(),{dev:{kind:'hid',vid:l[0].vendorId,pid:l[0].productId}}));toast('Scanner connected - scan a barcode to test')}
+  else alert('Could not open this scanner. Make sure it is set to "USB HID POS" mode (see its manual) and not used by another program.');
+}
+async function scdConnectSerial(){
+  if(!navigator.serial){alert('Connecting a scanner this way needs Chrome or Edge.');return}
+  const port=await navigator.serial.requestPort();
+  const i=port.getInfo?port.getInfo():{};
+  if(await scdUseSerial(port)){scanSave(Object.assign(scanCfg(),{dev:{kind:'serial',vid:i.usbVendorId==null?null:i.usbVendorId,pid:i.usbProductId==null?null:i.usbProductId}}));toast('Scanner connected - scan a barcode to test')}
+  else alert('Could not open the scanner port. Make sure the scanner is in "USB serial / virtual COM" mode and not used by another program.');
+}
+async function scdForget(){
+  try{if(SCD.reader)await SCD.reader.cancel()}catch(e){}
+  try{if(SCD.port){const p=SCD.port;SCD.port=null;try{await p.close()}catch(e){};if(p.forget)await p.forget()}}catch(e){}
+  try{if(SCD.hid){const h=SCD.hid;SCD.hid=null;try{await h.close()}catch(e){};if(h.forget)await h.forget()}}catch(e){}
+  const c=scanCfg();delete c.dev;scanSave(c);SCD.kind=null;scdUI();
+}
+try{
+  if(navigator.hid){
+    navigator.hid.addEventListener('connect',function(){scdAuto()});
+    navigator.hid.addEventListener('disconnect',function(ev){if(SCD.hid&&ev.device===SCD.hid){SCD.hid=null;scdUI();try{toast('Scanner unplugged')}catch(e){}}});
+  }
+  if(navigator.serial){
+    navigator.serial.addEventListener('connect',function(){setTimeout(scdAuto,300)});
+    navigator.serial.addEventListener('disconnect',function(ev){if(SCD.port&&(ev.target===SCD.port||ev.port===SCD.port)){SCD.port=null;scdUI();try{toast('Scanner disconnected')}catch(e){}}});
+  }
+}catch(e){}
+setTimeout(scdAuto,900);
+
 function scanModalOpen(){const m=document.getElementById('modal');return !!m&&!m.classList.contains('hidden')}
 function scanRoute(code){
   const b=biz();if(!b)return;
