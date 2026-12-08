@@ -1,3 +1,13 @@
+## v2.2.0 - My account + numbered versions
+- Settings -> "My account": clients edit name, phone, email and password (email/password changes need the current password; changing the password signs out other devices). Server: PATCH /api/me extended.
+- App versions are numbered (package.json "version", shown in Settings as e.g. v2.2.0 (build ab12cd34ef)); GET /api/version; "Check for updates" tells clients when a newer version exists. Bump "version" in package.json for every release.
+- Updates only replace program files: the update button and service worker now delete only the app's own cache (bh-offline-*), never settings, printer, scanner, products or sales stored on the device/server.
+
+## Products: one "Add products" form, sell-in-parts built in
+- The single "Register product" form is removed; "Add one product or many variants at once" is now the only add form (one product = one row).
+- New "Sold in parts" tick: rows take Packets per box, Tablets per packet, box price, optional packet / tablet price overrides.
+- Rows also take Batch, Expiry and Barcode (scan into the box). Unknown scanned barcodes now open the quick-register window.
+
 # Sell a box, a packet or single tablets
 
 - New units: Packet / strip, Tablet, Capsule. A product can now be a box of N packets of M tablets (e.g. 3 x 10 = 30): the cashier picks Box / Packet / Tablets on the cart line and types any quantity (e.g. 6 tablets). Stock is deducted exactly (6 tablets = 0.2 box) and shown as "4 pack + 2 pkt + 4 tabs".

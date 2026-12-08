@@ -1244,6 +1244,11 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, { ok: true });
   }
 
+  if (pathname === '/api/version' && method === 'GET') {
+    res.setHeader('Cache-Control', 'no-store');
+    return json(res, 200, { version: APP_VERSION, build: swVersion(path.join(__dirname, 'public')) });
+  }
+
   if (pathname === '/api/me' && method === 'GET') {
     const u = await authUser(req);
     if (!u) return json(res, 401, { error: 'Unauthorized' });
@@ -1259,7 +1264,27 @@ async function handleApi(req, res, pathname) {
     const body = await readBody(req);
     const name = body.name != null ? str(body.name, 120) : u.name;
     const phone = body.phone != null ? str(body.phone, 40) : (u.phone || '');
-    await pool.query('UPDATE users SET name=$1, phone=$2 WHERE id=$3', [name, phone, u.id]);
+    const wantsEmail = body.email != null && str(body.email, 254).toLowerCase().trim() !== String(u.email).toLowerCase();
+    const newPw = body.newPassword != null && body.newPassword !== '' ? String(body.newPassword) : '';
+    let email = u.email;
+    if (wantsEmail || newPw) {
+      // Sign-in details need the current password, so a stolen open session cannot take over the account.
+      if (limited('acctchg:' + u.id, 10, 3600000)) return json(res, 429, { error: 'Too many attempts. Try again later.' });
+      if (!(await verifyPassword(String(body.currentPassword || ''), u.password_hash))) return json(res, 403, { error: 'Current password is incorrect' });
+    }
+    if (wantsEmail) {
+      email = str(body.email, 254).toLowerCase().trim();
+      if (!EMAIL_RE.test(email)) return json(res, 400, { error: 'Enter a valid email address' });
+      const dup = (await pool.query('SELECT id FROM users WHERE email=$1 AND id<>$2', [email, u.id])).rows[0];
+      if (dup) return json(res, 409, { error: 'That email is already used by another account' });
+    }
+    if (newPw && newPw.length < MIN_PASSWORD) return json(res, 400, { error: 'New password must be at least ' + MIN_PASSWORD + ' characters' });
+    await pool.query('UPDATE users SET name=$1, phone=$2, email=$3 WHERE id=$4', [name, phone, email, u.id]);
+    if (newPw) {
+      await pool.query('UPDATE users SET password_hash=$1 WHERE id=$2', [await hashPassword(newPw), u.id]);
+      const t = tokenFrom(req);
+      await pool.query('DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2', [u.id, t ? sha(t) : '']); // sign out other devices
+    }
     const row = (await pool.query('SELECT * FROM users WHERE id=$1', [u.id])).rows[0];
     return json(res, 200, { user: publicUser(row) });
   }
@@ -2572,6 +2597,7 @@ const TYPES = {
 };
 /* The service worker's cache name is derived from the files themselves, so every deployment (any change to the app files)
    gives clients a new worker and they update automatically - no manual version bump needed. */
+const APP_VERSION = (() => { try { return require('./package.json').version; } catch (e) { return '0.0.0'; } })();
 let _swVer = { key: '', ver: '' };
 function swVersion(dir) {
   try {
