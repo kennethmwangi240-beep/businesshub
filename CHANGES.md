@@ -1,3 +1,6 @@
+## v2.2.2
+- STK: when the device is not signed in to the server, the message now says so (instead of a browser/Safaricom error).
+
 ## M-Pesa STK fixes
 - Settings: Till/Shortcode, keys and passkey fields no longer get browser autofill (an email had been saved as the Till). Saving now rejects a non-numeric shortcode.
 - STK errors from the server (bad keys, wrong shortcode, callback URL, Safaricom message) are now shown instead of a generic "Failed to fetch"; the browser never tries to call Safaricom directly (CORS makes that impossible).

@@ -1,6 +1,6 @@
 {
   "name": "businesshub-kenya-server",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "description": "BusinessHub Kenya API + static app — PostgreSQL-backed, runs on any Node host",
   "main": "server.js",
   "scripts": {
