@@ -3689,6 +3689,9 @@ async function darajaStkPush(opts){
     if(!res.ok)throw new Error(data.error||data.errorMessage||'Proxy STK failed');
     return {ok:true,via:'proxy',data:data,businessId:b&&b.id};
   }
+  if(!(typeof SERVER_MODE!=='undefined'&&SERVER_MODE&&API_TOKEN)){
+    return {ok:true,via:'demo',warning:'This device is not signed in to the server (offline or local-only account), and a browser cannot call Safaricom directly. Open the app on your online site address, sign out and sign in again with your email and password, then retry. Until then confirm with the M-Pesa SMS code.',data:{CheckoutRequestID:'ws_CO_DEMO_'+Date.now()},businessId:b&&b.id,demo:true};
+  }
   if(!consumerKey||!consumerSecret||!shortcode||!passkey){
     return {ok:true,via:'demo',warning:'M-Pesa keys are not complete in Settings (shortcode, passkey, consumer key and secret are all needed).',data:{CheckoutRequestID:'ws_CO_DEMO_'+Date.now(),CustomerMessage:'Demo STK accepted'},businessId:b&&b.id,demo:true};
   }
