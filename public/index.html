@@ -3675,6 +3675,12 @@ async function darajaStkPush(opts){
     }catch(e){
       // fall through to browser/proxy only for this business's own keys
       console.warn('server STK', e);
+      const em=String(e&&e.message||e);
+      // The server answered with a real reason (bad keys, wrong shortcode, Safaricom error): show it, do not hide it behind a browser call that can never work.
+      if(!/failed to fetch|network|timeout|load failed|HTTP 5\d\d|HTTP 404/i.test(em)){
+        return {ok:true,via:'demo',warning:'M-Pesa STK was not sent: '+em,data:{CheckoutRequestID:'ws_CO_DEMO_'+Date.now()},businessId:b.id,demo:true};
+      }
+      if(!proxy)return {ok:true,via:'demo',warning:'Could not reach the server to send the STK push ('+em+'). Check your internet connection and try again, or confirm with the M-Pesa SMS code.',data:{CheckoutRequestID:'ws_CO_DEMO_'+Date.now()},businessId:b.id,demo:true};
     }
   }
   if(proxy){
@@ -3684,7 +3690,7 @@ async function darajaStkPush(opts){
     return {ok:true,via:'proxy',data:data,businessId:b&&b.id};
   }
   if(!consumerKey||!consumerSecret||!shortcode||!passkey){
-    return {ok:true,via:'demo',data:{CheckoutRequestID:'ws_CO_DEMO_'+Date.now(),CustomerMessage:'Demo STK accepted'},businessId:b&&b.id,demo:true};
+    return {ok:true,via:'demo',warning:'M-Pesa keys are not complete in Settings (shortcode, passkey, consumer key and secret are all needed).',data:{CheckoutRequestID:'ws_CO_DEMO_'+Date.now(),CustomerMessage:'Demo STK accepted'},businessId:b&&b.id,demo:true};
   }
   try{
     const token=await darajaGetToken(consumerKey,consumerSecret,sandbox);
@@ -3706,14 +3712,14 @@ async function darajaStkPush(opts){
     }
     return {ok:true,via:'daraja',data:data};
   }catch(err){
-    return {ok:true,via:'demo',warning:String(err.message||err),data:{CheckoutRequestID:'ws_CO_DEMO_'+Date.now()}};
+    return {ok:true,via:'demo',warning:/failed to fetch/i.test(String(err.message||err))?'This browser cannot call Safaricom directly. STK push must go through the server - sign in online and make sure the server has internet access.':String(err.message||err),data:{CheckoutRequestID:'ws_CO_DEMO_'+Date.now()}};
   }
 }
 function showStkModal(opts){
   const via=opts.result&&opts.result.via||'demo';
   const warn=opts.result&&opts.result.warning?('<p class="text-xs text-amber-700 bg-amber-50 rounded-lg p-2 mt-2 text-left">'+esc(opts.result.warning)+'</p>'):'';
   const demoNote=via==='demo'?'<p class="text-xs text-slate-500 mt-2 text-left">Live STK is not active. Confirm with the real 10-character M-Pesa code from the customer SMS only — fake or empty codes are rejected. Add Daraja keys in Settings for STK push.</p>':'';
-  openModal('<div class="text-center py-2"><div class="w-16 h-16 mx-auto rounded-full bg-green-100 flex items-center justify-center text-2xl font-bold text-green-700 mb-3">M-PESA</div><h3 class="text-xl font-bold text-green-800">M-Pesa STK Push</h3><p class="text-sm text-slate-500 mt-1">'+esc(opts.phone)+'</p><p class="text-2xl font-bold mt-2">'+kes(opts.amount)+'</p><p class="text-xs text-slate-400">Ref '+esc(opts.orderRef||'')+'</p>'+(opts.till?('<p class="text-sm mt-2">Till/Paybill <b>'+esc(opts.till)+'</b></p>'):'')+'<p class="text-sm text-slate-600 mt-3">'+(via==='daraja'||via==='proxy'?'Check your phone and enter M-Pesa PIN.':'Confirm payment below.')+'</p>'+demoNote+warn+'<input id="stkCode" class="w-full border rounded-xl px-3 py-2.5 mt-4 text-center" placeholder="10-character M-Pesa code from SMS" maxlength="12"/><button type="button" id="stkPaid" class="mt-3 w-full py-3 rounded-xl text-white font-semibold" style="background:'+(opts.color||'#16a34a')+'">I have paid — confirm</button><button type="button" id="stkCancel" class="mt-2 w-full py-2 text-sm text-slate-500">Cancel</button></div>');
+  openModal('<div class="text-center py-2"><div class="w-16 h-16 mx-auto rounded-full bg-green-100 flex items-center justify-center text-2xl font-bold text-green-700 mb-3">M-PESA</div><h3 class="text-xl font-bold text-green-800">M-Pesa STK Push</h3><p class="text-sm text-slate-500 mt-1">'+esc(opts.phone)+'</p><p class="text-2xl font-bold mt-2">'+kes(opts.amount)+'</p><p class="text-xs text-slate-400">Ref '+esc(opts.orderRef||'')+'</p>'+(opts.till&&/^\d{4,10}$/.test(String(opts.till))?('<p class="text-sm mt-2">Till/Paybill <b>'+esc(opts.till)+'</b></p>'):'')+'<p class="text-sm text-slate-600 mt-3">'+(via==='daraja'||via==='proxy'?'Check your phone and enter M-Pesa PIN.':'Confirm payment below.')+'</p>'+demoNote+warn+'<input id="stkCode" class="w-full border rounded-xl px-3 py-2.5 mt-4 text-center" placeholder="10-character M-Pesa code from SMS" maxlength="12"/><button type="button" id="stkPaid" class="mt-3 w-full py-3 rounded-xl text-white font-semibold" style="background:'+(opts.color||'#16a34a')+'">I have paid — confirm</button><button type="button" id="stkCancel" class="mt-2 w-full py-2 text-sm text-slate-500">Cancel</button></div>');
   document.getElementById('stkCancel').onclick=closeModal;
   document.getElementById('stkPaid').onclick=function(){
     const raw=(document.getElementById('stkCode').value||'').trim();
@@ -7887,16 +7893,16 @@ function secSettings(b,a){
       <p class="text-xs font-semibold text-green-800 bg-green-50 rounded-lg px-2 py-1">Safaricom Daraja — Lipa Na M-Pesa STK Push</p>
       <div class="grid sm:grid-cols-2 gap-2">
         <div><label class="text-xs text-slate-500">Shortcode (Till/Paybill)</label>
-          <input name="shortcode" value="${esc((b.payments&&(b.payments.shortcode||b.payments.till))||'')}" class="w-full border rounded-xl px-3 py-2 mt-1" placeholder="174379 sandbox"/></div>
+          <input name="shortcode" autocomplete="off" data-lpignore="true" data-1p-ignore value="${esc((b.payments&&(b.payments.shortcode||b.payments.till))||'')}" class="w-full border rounded-xl px-3 py-2 mt-1" placeholder="174379 sandbox"/></div>
         <div><label class="text-xs text-slate-500">Display Till</label>
-          <input name="till" value="${esc((b.payments&&b.payments.till)||'')}" class="w-full border rounded-xl px-3 py-2 mt-1"/></div>
+          <input name="till" autocomplete="off" data-lpignore="true" data-1p-ignore value="${esc((b.payments&&b.payments.till)||'')}" class="w-full border rounded-xl px-3 py-2 mt-1"/></div>
       </div>
       <div><label class="text-xs text-slate-500">Passkey</label>
-        <input name="passkey" type="password" value="${esc((b.payments&&b.payments.passkey)||'')}" class="w-full border rounded-xl px-3 py-2 mt-1"/></div>
+        <input name="passkey" type="password" autocomplete="new-password" data-lpignore="true" value="${esc((b.payments&&b.payments.passkey)||'')}" class="w-full border rounded-xl px-3 py-2 mt-1"/></div>
       <div><label class="text-xs text-slate-500">Consumer Key</label>
-        <input name="consumerKey" value="${esc((b.payments&&b.payments.consumerKey)||'')}" class="w-full border rounded-xl px-3 py-2 mt-1"/></div>
+        <input name="consumerKey" autocomplete="off" data-lpignore="true" data-1p-ignore value="${esc((b.payments&&b.payments.consumerKey)||'')}" class="w-full border rounded-xl px-3 py-2 mt-1"/></div>
       <div><label class="text-xs text-slate-500">Consumer Secret</label>
-        <input name="consumerSecret" type="password" value="${esc((b.payments&&b.payments.consumerSecret)||'')}" class="w-full border rounded-xl px-3 py-2 mt-1"/></div>
+        <input name="consumerSecret" type="password" autocomplete="new-password" data-lpignore="true" value="${esc((b.payments&&b.payments.consumerSecret)||'')}" class="w-full border rounded-xl px-3 py-2 mt-1"/></div>
       <div class="grid sm:grid-cols-2 gap-2">
         <div><label class="text-xs text-slate-500">Type</label>
           <select name="transactionType" class="w-full border rounded-xl px-3 py-2 mt-1">
@@ -7910,11 +7916,11 @@ function secSettings(b,a){
           </select></div>
       </div>
       <div><label class="text-xs text-slate-500">Callback URL (HTTPS)</label>
-        <input name="callbackUrl" value="${esc((b.payments&&b.payments.callbackUrl)||(typeof location!=='undefined'?(location.origin+'/api/mpesa/callback/'+encodeURIComponent(b.id)):'') )}" class="w-full border rounded-xl px-3 py-2 mt-1" placeholder="https://your-domain/api/mpesa/callback/BUSINESS_ID"/><p class="text-[11px] text-slate-400 mt-1">Use a separate Daraja app / till per business. Callback must include this business id so payments never mix.</p></div>
+        <input name="callbackUrl" autocomplete="off" data-lpignore="true" data-1p-ignore value="${esc((b.payments&&b.payments.callbackUrl)||(typeof location!=='undefined'?(location.origin+'/api/mpesa/callback/'+encodeURIComponent(b.id)):'') )}" class="w-full border rounded-xl px-3 py-2 mt-1" placeholder="https://your-domain/api/mpesa/callback/BUSINESS_ID"/><p class="text-[11px] text-slate-400 mt-1">Use a separate Daraja app / till per business. Callback must include this business id so payments never mix.</p></div>
       <div><label class="text-xs text-slate-500">Proxy URL (recommended)</label>
-        <input name="proxyUrl" value="${esc((b.payments&&b.payments.proxyUrl)||'')}" class="w-full border rounded-xl px-3 py-2 mt-1" placeholder="https://yourapi.com/api"/></div>
+        <input name="proxyUrl" autocomplete="off" data-lpignore="true" data-1p-ignore value="${esc((b.payments&&b.payments.proxyUrl)||'')}" class="w-full border rounded-xl px-3 py-2 mt-1" placeholder="https://yourapi.com/api"/></div>
       <div><label class="text-xs text-slate-500">Account reference</label>
-        <input name="account" value="${esc((b.payments&&b.payments.account)||'')}" class="w-full border rounded-xl px-3 py-2 mt-1"/></div>
+        <input name="account" autocomplete="off" data-lpignore="true" data-1p-ignore value="${esc((b.payments&&b.payments.account)||'')}" class="w-full border rounded-xl px-3 py-2 mt-1"/></div>
       <div class="bg-green-50 border border-green-100 rounded-xl p-3 text-xs text-green-950 space-y-1">
         <p><b>Portal:</b> developer.safaricom.co.ke → Lipa Na M-Pesa Online</p>
         <p><b>Sandbox shortcode:</b> 174379</p>
@@ -11426,6 +11432,9 @@ render();
       businessId:b.id,
       updatedAt:new Date().toISOString()
     };
+    {const pp=b.payments;
+      if(pp.shortcode&&!/^\d{4,10}$/.test(pp.shortcode)){alert('Shortcode must be the numeric Till / Paybill number (sandbox: 174379), not an email or name.');return}
+      if(pp.till&&!/^\d{4,10}$/.test(pp.till))pp.till=pp.shortcode||'';}
     saveBiz(b);
     try{pushAudit('payments_updated','Daraja settings saved for this business only',{pub:'M-Pesa keys updated (isolated)'})}catch(e){}
     toast('M-Pesa settings saved for '+ (b.name||'this business') +' only');
