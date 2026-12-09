@@ -1133,6 +1133,8 @@ async function darajaStkForBusiness(b, { phone, amount, accountRef, description,
     return { ok: true, via: 'demo', demo: true, message: 'Daraja keys not set for this business only — confirm with M-Pesa SMS code' };
   }
   const shortcode = p.shortcode || p.till;
+  if (!/^\d{4,10}$/.test(shortcode)) throw new Error('Shortcode in Settings must be the numeric Till / Paybill (sandbox: 174379), currently "' + shortcode.slice(0, 30) + '"');
+  if (!p.callbackUrl && !/^https:\/\//.test(process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL || '')) throw new Error('Safaricom needs a public HTTPS callback URL. Set it in Settings or set PUBLIC_BASE_URL on the server.');
   const token = await darajaToken(p);
   const ts = darajaTs();
   const password = Buffer.from(shortcode + p.passkey + ts).toString('base64');

@@ -1,3 +1,8 @@
+## M-Pesa STK fixes
+- Settings: Till/Shortcode, keys and passkey fields no longer get browser autofill (an email had been saved as the Till). Saving now rejects a non-numeric shortcode.
+- STK errors from the server (bad keys, wrong shortcode, callback URL, Safaricom message) are now shown instead of a generic "Failed to fetch"; the browser never tries to call Safaricom directly (CORS makes that impossible).
+- Server checks shortcode is numeric and a public HTTPS callback exists before calling Daraja.
+
 ## v2.2.0 - My account + numbered versions
 - Settings -> "My account": clients edit name, phone, email and password (email/password changes need the current password; changing the password signs out other devices). Server: PATCH /api/me extended.
 - App versions are numbered (package.json "version", shown in Settings as e.g. v2.2.0 (build ab12cd34ef)); GET /api/version; "Check for updates" tells clients when a newer version exists. Bump "version" in package.json for every release.
