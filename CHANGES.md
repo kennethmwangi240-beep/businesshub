@@ -1,3 +1,16 @@
+## v2.3.1
+- "Print receipt only" (reprint) now prints straight to the connected printer like after a sale, no print dialog.
+
+## v2.3.0
+- Receipt items are now columns: Item | Price | Qty | Total (Windows-printer receipt and direct thermal printing). Everything else unchanged.
+- Worker login needs only username + password (owner email removed).
+
+## v2.2.4
+- Shop (POS): product cards redesigned so names/descriptions stay readable (no one-word-per-line), groups always span the full row; layout CSS no longer depends on Tailwind classes (works offline).
+
+## v2.2.3
+- STK sandbox: test shortcode 174379 always uses Paybill transaction type (fixes "Invalid TransactionType").
+
 ## v2.2.2
 - STK: when the device is not signed in to the server, the message now says so (instead of a browser/Safaricom error).
 

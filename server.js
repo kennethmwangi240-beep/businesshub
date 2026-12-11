@@ -1146,7 +1146,7 @@ async function darajaStkForBusiness(b, { phone, amount, accountRef, description,
     BusinessShortCode: shortcode,
     Password: password,
     Timestamp: ts,
-    TransactionType: p.transactionType,
+    TransactionType: (p.sandbox && shortcode === '174379') ? 'CustomerPayBillOnline' : p.transactionType, // the sandbox test shortcode only accepts Paybill
     Amount: Math.max(1, Math.round(Number(amount) || 1)),
     PartyA: normalizeMsisdnKe(phone),
     PartyB: shortcode,
