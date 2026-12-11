@@ -38,6 +38,13 @@ if(window.refreshInstallUI)refreshInstallUI();if(window.toast)toast('MyBusinessH
 <style>
 *{box-sizing:border-box}body{font-family:Inter,system-ui,sans-serif;background:linear-gradient(165deg,#dbeafe 0%,#f0fdf4 35%,#f8fafc 70%,#fef3c7 100%);background-attachment:fixed;margin:0;min-height:100vh}
 .hidden{display:none!important}:root{--accent:#0d9488;--sidebar-w:220px}
+.pos-product-grid,.pos-sub-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))!important;gap:12px}
+.pos-product-grid>.pgroup{grid-column:1/-1!important;min-width:0}
+.pcard{display:flex;flex-direction:column;min-width:0;text-align:left}
+.pcard .pc-top{display:flex;gap:10px;align-items:flex-start;padding:10px 10px 4px}
+.pcard .pc-name{font-weight:600;font-size:13px;line-height:1.3;word-break:normal;overflow-wrap:anywhere;min-width:0;flex:1}
+.pcard .pc-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px;padding:2px 10px 10px}
+.pcard .pc-meta{font-size:11px;color:#94a3b8;padding:0 10px;overflow-wrap:anywhere}
 .layout{display:flex;min-height:100vh;width:100%;max-width:100%;box-sizing:border-box}
 .sidebar{width:var(--sidebar-w);min-width:var(--sidebar-w);max-width:var(--sidebar-w);background:#fff;border-right:1px solid #e2e8f0;display:flex;flex-direction:column;position:fixed;top:0;left:0;bottom:0;z-index:40;box-sizing:border-box;overflow-y:auto}
 .main-wrap{margin-left:var(--sidebar-w)!important;flex:1;min-width:0;width:auto;max-width:100%;display:flex;flex-direction:column;min-height:100vh;background:transparent;box-sizing:border-box}
@@ -286,20 +293,20 @@ html,body{height:100%;}
   .main-wrap,#workerMain{margin-left:var(--sidebar-w)!important;width:calc(100vw - var(--sidebar-w))!important;max-width:calc(100vw - var(--sidebar-w))!important}
   .sidebar,#workerSidebar{width:var(--sidebar-w)!important;min-width:var(--sidebar-w)!important;max-width:var(--sidebar-w)!important}
   /* POS product grid grows with screen */
-  .pos-product-grid{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))!important;gap:12px!important}
+  .pos-product-grid{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))!important;gap:12px!important}
 }
 @media (min-width:1280px){
   :root{--sidebar-w:260px}
-  .pos-product-grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))!important}
+  .pos-product-grid{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))!important}
   .pos-layout{display:grid!important;grid-template-columns:minmax(0,1fr) 340px!important;gap:1.25rem!important;align-items:start!important}
 }
 @media (min-width:1536px){
   :root{--sidebar-w:280px}
-  .pos-product-grid{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))!important}
+  .pos-product-grid{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))!important}
   .pos-layout{grid-template-columns:minmax(0,1fr) 380px!important}
 }
 @media (min-width:1800px){
-  .pos-product-grid{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))!important}
+  .pos-product-grid{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))!important}
 }
 /* Sticky cart stays in viewport on tall screens */
 .pos-cart-panel{max-height:calc(100vh - 5rem);overflow-y:auto}
@@ -4600,10 +4607,6 @@ function viewWorkerLogin(){
     <p class="auth-sub text-center">Staff only. You cannot open the owner dashboard from here.</p>
     <form id="workerLoginForm" method="post" action="#" autocomplete="on" class="mt-6 space-y-4">
       <div>
-        <label>Owner email</label>
-        <input name="ownerEmail" type="email" required autocomplete="off" class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="owner@business.com"/>
-      </div>
-      <div>
         <label>Your username</label>
         <input name="username" id="wUsername" type="text" required autocomplete="username" autocapitalize="none" class="w-full border rounded-xl px-3 py-2.5 mt-1" placeholder="e.g. jane"/>
       </div>
@@ -5730,23 +5733,18 @@ function secShop(b,a){
     const bc=borders[(ci++)%borders.length];const inC=cartMap[p.id];const st=p.stock||0;
     const partial=productPackQty(p)>1&&st>0&&st<1;
     const sellU=bestSellUnit(p);
-    return `<button type="button" data-add="${p.id}" class="text-left bg-white rounded-2xl border overflow-hidden hover:shadow-md ${inC?'card-sel':''}" ${st<=0?'disabled':''}>
-      <div class="flex gap-3 p-3">
-        ${productThumb(p,64)}
-        <div class="min-w-0 flex-1">
-          <div class="flex justify-between gap-2"><p class="font-semibold text-sm leading-snug">${esc(p.name)}</p>
-          <span class="text-xs px-2 py-0.5 rounded-full shrink-0 h-fit ${st<=0?'bg-red-100 text-red-700':partial?'bg-amber-100 text-amber-900':st<=5?'bg-amber-100 text-amber-800':'bg-emerald-50 text-emerald-700'}">${st<=0?'Out':stockLabel(p,true)+' left'}</span></div>
-          <p class="text-xs text-slate-400 mt-1">${esc(pricePerLabel(p.unit||'pc'))} · ${esc(p.sub||'')}${partial?' · <span class="text-amber-800 font-medium">sell as '+esc(unitSuffix(sellU))+'</span>':''}</p>
-          <p class="font-bold mt-1" style="color:${bc}">${kes(p.price)}${inC?` ×${inC}`:''}</p>
-        </div>
-      </div>
+    const badge=`<span class="text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${st<=0?'bg-red-100 text-red-700':partial?'bg-amber-100 text-amber-900':st<=5?'bg-amber-100 text-amber-800':'bg-emerald-50 text-emerald-700'}">${st<=0?'Out':stockLabel(p,true)+' left'}</span>`;
+    return `<button type="button" data-add="${p.id}" class="pcard bg-white rounded-2xl border overflow-hidden hover:shadow-md ${inC?'card-sel':''}" ${st<=0?'disabled':''}>
+      <div class="pc-top">${productThumb(p,44)}<p class="pc-name">${esc(p.name)}</p></div>
+      <p class="pc-meta">${esc(pricePerLabel(p.unit||'pc'))} · ${esc(p.sub||'')}${partial?' · <span class="text-amber-800 font-medium">sell as '+esc(unitSuffix(sellU))+'</span>':''}</p>
+      <div class="pc-foot"><span class="font-bold" style="color:${bc}">${kes(p.price)}${inC?` ×${inC}`:''}</span>${badge}</div>
     </button>`;
   };
   const cards=groupProducts(filtered).map(g=>{
     if(g.items.length===1)return cardOf(g.items[0]);
     const open=grpOpen(g.key,!!q);
     const inCart=g.items.reduce((n,p)=>n+(cartMap[p.id]?1:0),0);
-    return `<div class="col-span-full">${grpHeaderBtn(g,open,inCart?' · '+inCart+' in cart':'')}${open?`<div class="grid grid-cols-2 gap-3 mt-2 ml-2 pl-3 border-l-2">${g.items.map(cardOf).join('')}</div>`:''}</div>`;
+    return `<div class="pgroup col-span-full">${grpHeaderBtn(g,open,inCart?' · '+inCart+' in cart':'')}${open?`<div class="pos-sub-grid mt-2 ml-2 pl-3 border-l-2">${g.items.map(cardOf).join('')}</div>`:''}</div>`;
   }).join('')||'<p class="col-span-full text-center text-slate-400 py-10">No products in this category</p>';
   const cart=b.cart||[];
   const cartRows=!cart.length?'<p class="text-sm text-slate-400 py-6 text-center">Tap items to add</p>':
@@ -8900,28 +8898,17 @@ function bind(){
     const fd=new FormData(wlf);
     const err=document.getElementById('workerLoginErr');
     err.classList.add('hidden');
-    const ownerEmail=String(fd.get('ownerEmail')).toLowerCase().trim();
     const username=String(fd.get('username')).toLowerCase().trim();
     const password=String(fd.get('password')||'');
     const d=db();
-    let owner=d.users.find(u=>String(u.email||'').toLowerCase()===ownerEmail&&u.role!=='admin');
-    // Offline: still allow worker login if businesses exist for this owner email
-    let businesses=(d.businesses||[]).filter(b=>
-      (owner&&b.ownerId===owner.id)||
-      String(b.ownerEmail||'').toLowerCase()===ownerEmail
-    );
-    if(!owner&&businesses.length){
-      owner={id:businesses[0].ownerId||('owner-'+ownerEmail),email:ownerEmail,role:'owner',name:ownerEmail};
-    }
-    if(!owner){err.textContent='Owner account not found on this device. Owner must open the app once online here first.';err.classList.remove('hidden');return}
-    if(!businesses.length)businesses=(d.businesses||[]).filter(b=>b.ownerId===owner.id);
-    let found=null,bizFound=null;
-    for(const b of businesses){
-      const w=(b.workers||[]).find(x=>String(x.username||'').toLowerCase()===username);
-      if(w){found=w;bizFound=b;break}
-    }
-    if(!found||!bizFound){err.textContent='Worker username not found for this owner';err.classList.remove('hidden');return}
-    if(String(found.password||'')!==password){err.textContent='Incorrect worker password';err.classList.remove('hidden');return}
+    /* username + password only: look for this worker in every business stored on this device */
+    const cands=[];
+    (d.businesses||[]).forEach(bz=>{(bz.workers||[]).forEach(w=>{if(String(w.username||'').toLowerCase()===username)cands.push({w:w,b:bz})})});
+    if(!cands.length){err.textContent='Worker username not found on this device. The owner must open the app online here once so the workers load.';err.classList.remove('hidden');return}
+    const hit=cands.find(c=>String(c.w.password||'')===password);
+    if(!hit){err.textContent='Incorrect worker password';err.classList.remove('hidden');return}
+    const found=hit.w,bizFound=hit.b;
+    const owner=(d.users||[]).find(u=>u.id===bizFound.ownerId)||{id:bizFound.ownerId||'owner'};
     if(found.suspended){err.textContent='This worker account is suspended. Ask the owner to reactivate it.';err.classList.remove('hidden');return}
     // Successful login clears any previous sale lock — password already verified here
     unlockWorkerRecord(found);
@@ -9255,7 +9242,7 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.getAttribut
   const printReceiptOnly=document.getElementById('printReceiptOnly');
   if(printReceiptOnly)printReceiptOnly.onclick=()=>{
     const bb=biz();const oo=(bb&&bb.orders||[]).find(x=>x.id===S.viewInvoiceId);
-    if(bb&&oo){tpPrintHtml(tpReceiptHtml(oo,bb));return}
+    if(bb&&oo){reprintReceipt(oo);return}
     const inv=document.querySelector('.invoice-print');
     if(inv)inv.classList.add('no-print');
     window.print();
@@ -11683,9 +11670,18 @@ function tpBuild(o,b,cols){
   ln('');raw(27,69,1);ln('RECEIPT');raw(27,69,0);
   ln((o.number||'')+'  '+(o.date||''));
   raw(27,97,0);sep();
+  /* items as columns: Item | Price | Qty | Total */
+  const nf=x=>{x=money(x);return x%1===0?x.toLocaleString('en-US'):x.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})};
+  const wide=cols>=40,pw=wide?8:7,qw=wide?7:5,tw=wide?9:8,iw=cols-pw-qw-tw-3;
+  const padR=(x,w)=>String(x).slice(0,w).padEnd(w),padL=(x,w)=>String(x).slice(-w).padStart(w);
+  raw(27,69,1);ln(padR('Item',iw)+' '+padL('Price',pw)+' '+padL('Qty',qw)+' '+padL('Total',tw));raw(27,69,0);sep();
   (o.items||[]).forEach(it=>{
-    wrap(it.name||'',cols).forEach(ln);
-    row('  '+fmtQty(it.unit||'pc',it.qty)+' x '+money(it.price),String(money((Number(it.price)||0)*(Number(it.qty)||0))));
+    const q=wide?fmtQty(it.unit||'pc',it.qty):String(normalizeQty(it.unit||'pc',it.qty));
+    const nm=wrap(it.name||'',iw);
+    raw(27,69,1);ln(padR(nm[0],iw)+' '+padL(nf(it.price),pw)+' '+padL(q,qw)+' '+padL(nf((Number(it.price)||0)*(Number(it.qty)||0)),tw));
+    nm.slice(1).forEach(x=>ln(x));raw(27,69,0);
+    const desc=String(it.desc||it.description||'').trim();
+    if(desc)wrap(desc,cols-1).forEach(x=>ln(' '+x));
   });
   sep();
   if(o.discountAmt)row('Discount','-'+money(o.discountAmt));
@@ -11759,12 +11755,11 @@ function tpReceiptHtml(o,b){
   const kv=function(l,r,cls){return '<table class="kv '+(cls||'')+'"><tr><td class="k">'+l+'</td><td class="v">'+r+'</td></tr></table>'};
   const dot='<div class="dot"></div>';
   /* items: name in bold, then its description (qty x price) and the line amount, not bold */
-  const items=(o.items||[]).map(function(it){
+  const nf=function(x){x=Math.round((Number(x)||0)*100)/100;return esc(x%1===0?x.toLocaleString('en-US'):x.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}))};
+  const items='<table class="it"><thead><tr><th class="nm">Item</th><th class="n">Price</th><th class="n">Qty</th><th class="n">Total</th></tr></thead><tbody>'+(o.items||[]).map(function(it){
     const desc=String(it.desc||it.description||'').trim();
-    return '<table class="it"><tr><td colspan="2" class="nm">'+esc(it.name)+'</td></tr>'
-      +(desc?'<tr><td colspan="2" class="ds">'+esc(desc)+'</td></tr>':'')
-      +'<tr><td class="ds">'+esc(fmtQty(it.unit||'pc',it.qty))+' x '+money2(it.price)+'</td><td class="ds amt">'+money2(it.price*it.qty)+'</td></tr></table>';
-  }).join('');
+    return '<tr class="ln"><td class="nm">'+esc(it.name)+(desc?'<div class="ds">'+esc(desc)+'</div>':'')+'</td><td class="n">'+nf(it.price)+'</td><td class="n">'+esc(fmtQty(it.unit||'pc',it.qty))+'</td><td class="n b">'+nf(it.price*it.qty)+'</td></tr>';
+  }).join('')+'</tbody></table>';
   const disc=o.discountAmt?kv('Discount','- '+money2(o.discountAmt)):(o.discountPct?kv('Discount',esc(o.discountPct)+'%'):'');
   return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Receipt '+esc(o.number||'')+'</title><style>'
    +'@page{size:'+mm+'mm auto;margin:0}'
@@ -11774,7 +11769,7 @@ function tpReceiptHtml(o,b){
    +'table{width:100%;border-collapse:collapse}td{padding:0;vertical-align:top}'
    +'.ctr{text-align:center}.big{font-size:19px;font-weight:700;margin-bottom:2px}.sm{font-size:13px}.b{font-weight:700}'
    +'.dot{border-top:2px dotted #000;margin:10px 0}'
-   +'.it{margin:7px 0}.it .nm{font-weight:700;text-align:left;word-break:break-word}.it .ds{font-weight:400;font-size:13px;text-align:left;word-break:break-word}.it .amt{text-align:right;white-space:nowrap}'
+   +'.it{margin:4px 0;font-size:12px}.it th{font-weight:700;text-align:left;border-bottom:1px solid #000;padding:0 0 2px}.it th.n,.it td.n{text-align:right;white-space:nowrap;padding-left:5px}.it td{padding:3px 0;border-bottom:1px dotted #000}.it td.nm{font-weight:700;text-align:left;word-break:break-word;width:42%}.it .ds{font-weight:400;font-size:11px}.it td.n.b{font-weight:400}'
    +'.kv td{padding:1px 0}.kv .k{text-align:left}.kv .v{text-align:right;white-space:nowrap;padding-left:6px}.kv.tot{font-size:18px;font-weight:700;margin:4px 0}'
    +'.qr{display:flex;justify-content:center}.qr svg{display:block;margin:0 auto}'
    +'</style></head><body><div class="r">'
@@ -11787,7 +11782,7 @@ function tpReceiptHtml(o,b){
    +'<div class="sm">Date: '+esc(o.date||'')+'</div></div>'
    +dot
    /* 2. items */
-   +'<div class="b sm" style="margin-bottom:2px">ITEMS</div>'+items
+   +items
    +dot
    /* 3. totals and other receipt details */
    +disc+kv('TOTAL',money2(o.total),'tot')
@@ -11819,6 +11814,13 @@ function tpPrintHtml(html){
   },400);
 }
 function tpPrintSystem(o,b){tpPrintHtml(tpReceiptHtml(o,b))}
+/* Reprint a saved sale exactly like the automatic print after a sale: straight to the connected / chosen printer. Only if no printer was ever set up does it fall back to the browser print window. */
+function reprintReceipt(o){
+  tpPrintOrder(o).then(function(){toast('🖨 Receipt printed')}).catch(function(e){
+    if(/No thermal printer/.test(String(e&&e.message))){const bb=biz();if(bb){toast('No printer set up - opening print window. Connect one in Settings to print automatically.');tpPrintHtml(tpReceiptHtml(o,bb))}return}
+    toast('Printer: '+String((e&&e.message)||e).slice(0,90));
+  });
+}
 /* called after every completed sale */
 function autoPrintReceipt(o){
   try{
