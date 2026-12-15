@@ -35,6 +35,7 @@ if(window.refreshInstallUI)refreshInstallUI();if(window.toast)toast('MyBusinessH
 })();
 </script>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
+<script>window.BH_APP={version:'__BH_VERSION__',build:'__BH_BUILD__'};</script>
 <style>
 *{box-sizing:border-box}body{font-family:Inter,system-ui,sans-serif;background:linear-gradient(165deg,#dbeafe 0%,#f0fdf4 35%,#f8fafc 70%,#fef3c7 100%);background-attachment:fixed;margin:0;min-height:100vh}
 .hidden{display:none!important}:root{--accent:#0d9488;--sidebar-w:220px}
@@ -990,6 +991,28 @@ html[data-theme="dark"] .bh-brand-name{text-shadow:0 2px 0 rgba(0,0,0,.45),0 4px
 #workerLayout.shop-focus #workerMenuToggle{
   display:none!important;
 }
+
+/* version + update badge (bottom-right of the dashboard) */
+#bhVer{position:fixed;right:12px;bottom:10px;z-index:90;display:none;align-items:center;gap:8px;padding:4px 4px 4px 11px;border-radius:999px;background:rgba(15,23,42,.9);color:#e2e8f0;font:600 11px/1 system-ui,-apple-system,Segoe UI,sans-serif;border:1px solid rgba(255,255,255,.16);box-shadow:0 6px 18px rgba(2,6,23,.3);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+#bhVer.show{display:flex}
+#bhVer .dot{width:7px;height:7px;border-radius:50%;background:#34d399;flex:none}
+#bhVer button{border:0;cursor:pointer;border-radius:999px;padding:6px 12px;font:700 11px/1 system-ui,sans-serif;background:#14b8a6;color:#042f2e}
+#bhVer button:hover{filter:brightness(1.08)}
+#bhVer.new{background:rgba(124,45,18,.94);border-color:rgba(251,191,36,.5)}
+#bhVer.new .dot{background:#fbbf24}
+#bhVer.new button{background:#fbbf24;color:#451a03;animation:bhVerPulse 1.6s ease-in-out infinite}
+@keyframes bhVerPulse{0%,100%{box-shadow:0 0 0 0 rgba(251,191,36,.55)}50%{box-shadow:0 0 0 7px rgba(251,191,36,0)}}
+body.has-bhver #toast{bottom:58px}
+#bhUpd{position:fixed;inset:0;z-index:300;display:none;align-items:center;justify-content:center;padding:20px;background:rgba(2,6,23,.74);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+#bhUpd.show{display:flex}
+#bhUpd .card{width:100%;max-width:380px;border-radius:18px;background:#fff;color:#0f172a;padding:26px 24px;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.4)}
+#bhUpd .spin{width:34px;height:34px;margin:0 auto 14px;border-radius:50%;border:4px solid #ccfbf1;border-top-color:#0d9488;animation:bhSpin .8s linear infinite}
+#bhUpd.err .spin{display:none}
+#bhUpd h3{margin:0 0 6px;font-size:16px}#bhUpd p{margin:0;font-size:13px;color:#475569;line-height:1.45}
+#bhUpd button{margin-top:16px;border:0;border-radius:10px;padding:9px 18px;background:#0f172a;color:#fff;font-weight:600;cursor:pointer;display:none}
+#bhUpd.err button{display:inline-block}
+@keyframes bhSpin{to{transform:rotate(360deg)}}
+@media print{#bhVer,#bhUpd{display:none!important}}
 </style>
 
 <style id="bhWorkerTheme">
@@ -4240,10 +4263,9 @@ function uiSaveToBiz(){
 }
 function uiSyncFromBiz(){
   try{const b=biz();if(!b)return;
-    if(b.uiTheme||b.uiSb){
-      if(b.uiTheme){localStorage.setItem('bh_theme',b.uiTheme);S.theme=b.uiTheme}
-      if(b.uiSb)localStorage.setItem('bh_sb',b.uiSb);
-    }else if(!isWorkerMode()){uiSaveToBiz()}
+    /* the business decides; until someone picks a look the default is the same on every device */
+    const th=b.uiTheme||'light',sb=b.uiSb||'auto';
+    localStorage.setItem('bh_theme',th);localStorage.setItem('bh_sb',sb);S.theme=th;
   }catch(e){}
 }
 function applySb(){
@@ -4380,6 +4402,7 @@ function render(){
   _renderInner();
   if(keep){try{const el=document.getElementById(keep.id);if(el){el.focus();if(keep.a!=null&&el.setSelectionRange&&el.type!=='search'||(el.type==='search'&&keep.a!=null)){try{el.setSelectionRange(keep.a,keep.b)}catch(e){}}}}catch(e){}}
   if(scrollKeep){try{const el=document.getElementById(scrollKeep.id);if(el)el.scrollTop=scrollKeep.top}catch(e){}}
+  try{if(window.bhVerPaint)window.bhVerPaint()}catch(e){}
 }
 
 function _renderInner(){
@@ -5697,9 +5720,9 @@ function secDash(b,a){
       <div class="rounded-2xl border p-4 ${alertLevel==='danger'?'bh-alert-danger':alertLevel==='warn'?'bh-alert-warn':'bg-white'}">
         <h3 class="font-semibold mb-2 flex items-center gap-2">${alertLevel!=='ok'?'<span class="bh-dot '+(alertLevel==='danger'?'bh-dot-red':'bh-dot-amber')+'"></span>':''}Low stock & expiry${lowAll.length+expAll.length?' <span class="text-xs font-bold px-2 py-0.5 rounded-full text-white '+(alertLevel==='danger'?'bg-red-600':'bg-amber-600')+'">'+(lowAll.length+expAll.length)+'</span>':''}</h3>
         ${lowStock.length?lowStock.map(p=>{const st=p.stock||0,rl=p.reorder||5,out=st<=0,crit=!out&&st<=rl/2;const pct=Math.max(0,Math.min(100,Math.round(st/Math.max(rl,1)*100)));return `<div class="mb-2 ${out?'bh-blink':''}"><p class="text-sm font-medium ${out||crit?'text-red-700':'text-amber-800'}">${out?'⛔':'⚠'} ${esc(p.name)} · ${out?'OUT OF STOCK':stockLabel(p,true)+' left'}</p><div class="h-1.5 rounded-full bg-slate-200 overflow-hidden"><div class="h-full ${out||crit?'bg-red-600':'bg-amber-500'}" style="width:${pct}%"></div></div></div>`}).join(''):'<p class="text-sm text-slate-400">No low stock</p>'}
-        ${lowAll.length>8?'<p class="text-xs text-slate-500">+'+(lowAll.length-8)+' more low-stock items</p>':''}
+        ${lowAll.length?'<button type="button" data-dash-stock="low" class="mt-1 w-full text-sm font-semibold px-3 py-2 rounded-xl border border-amber-400 bg-white text-amber-900">See all '+lowAll.length+' low-stock items →</button>':''}
         ${expiryAlerts.length?'<hr class="my-2"/>'+expiryAlerts.map(p=>{const n=daysTo(p.expiry);const gone=n<=0;return `<p class="text-sm ${gone||n<=7?'text-red-700 font-semibold':'text-amber-800'} ${gone?'bh-blink':''}">${gone?'⛔ EXPIRED':'📅'} ${esc(p.name)} · ${gone?'expired '+esc(p.expiry):'exp '+esc(p.expiry)+' ('+n+' day'+(n===1?'':'s')+')'}</p>`}).join(''):''}
-        ${expAll.length>8?'<p class="text-xs text-slate-500">+'+(expAll.length-8)+' more near expiry</p>':''}
+        ${expAll.length?'<button type="button" data-dash-stock="expiry" class="mt-2 w-full text-sm font-semibold px-3 py-2 rounded-xl border border-red-400 bg-white text-red-800">See all '+expAll.length+' near-expiry items →</button>':''}
       </div>
     </div>
     <div class="flex flex-wrap gap-2">
@@ -6127,36 +6150,64 @@ function ensureProductBarcodes(b, opts){
   if(n){b.productsUpdatedAt=now;saveBiz(b)}
   return n;
 }
+/* ---- Code 128 (real, scannable, dense). Subset C packs digit pairs, so 6-digit product codes are very short. ---- */
+const C128=('11011001100,11001101100,11001100110,10010011000,10010001100,10001001100,10011001000,10011000100,10001100100,11001001000,'
++'11001000100,11000100100,10110011100,10011011100,10011001110,10111001100,10011101100,10011100110,11001110010,11001011100,'
++'11001001110,11011100100,11001110100,11101101110,11101001100,11100101100,11100100110,11101100100,11100110100,11100110010,'
++'11011011000,11011000110,11000110110,10100011000,10001011000,10001000110,10110001000,10001101000,10001100010,11010001000,'
++'11000101000,11000100010,10110111000,10110001110,10001101110,10111011000,10111000110,10001110110,11101110110,11010001110,'
++'11000101110,11011101000,11011100010,11011101110,11101011000,11101000110,11100010110,11101101000,11101100010,11100011010,'
++'11101111010,11001000010,11110001010,10100110000,10100001100,10010110000,10010000110,10000101100,10000100110,10110010000,'
++'10110000100,10011010000,10011000010,10000110100,10000110010,11000010010,11001010000,11110111010,11000010100,10001111010,'
++'10100111100,10010111100,10010011110,10111100100,10011110100,10011110010,11110100100,11110010100,11110010010,11011011110,'
++'11011110110,11110110110,10101111000,10100011110,10001011110,10111101000,10111100010,11110101000,11110100010,10111011110,'
++'10111101110,11101011110,11110101110,11010000100,11010010000,11010011100,1100011101011').split(',');
+function code128Modules(text){
+  text=String(text||'');
+  const n=text.length;if(!n)return '';
+  for(let k=0;k<n;k++){const c=text.charCodeAt(k);if(c<32||c>126)return ''}
+  const isD=function(k){const c=text.charCodeAt(k);return c>=48&&c<=57};
+  const run=function(k){let r=0;while(k+r<n&&isD(k+r))r++;return r};
+  const out=[];let mode='';
+  const start=function(m){out.push(m==='C'?105:104);mode=m};
+  const swap=function(m){out.push(m==='C'?99:100);mode=m};
+  let i=0;
+  while(i<n){
+    const r=run(i);
+    if(mode!=='C'&&r>=((i===0||!mode)?4:6)){
+      if(r%2){if(!mode)start('B');out.push(text.charCodeAt(i)-32);i++}   /* odd run: first digit in B, rest in C */
+      if(!mode)start('C');else swap('C');
+    }
+    if(mode==='C'){
+      if(run(i)>=2){out.push(parseInt(text.substr(i,2),10));i+=2;continue}
+      swap('B');
+    }
+    if(!mode)start('B');
+    out.push(text.charCodeAt(i)-32);i++;
+  }
+  let sum=out[0];for(let k=1;k<out.length;k++)sum+=out[k]*k;
+  out.push(sum%103);out.push(106);
+  return out.map(function(v){return C128[v]}).join('');
+}
+/** Compact barcode: one merged SVG path, 10-module quiet zones, optional text. opts:{height(px),unit(px per module),noText} */
 function barcodeSvg(code, opts){
-  // Alphanumeric-capable visual barcode (Code128-like bars). Digits-only still works for product EAN-style codes.
+  opts=opts||{};
   code=String(code||'').replace(/[^A-Za-z0-9|_.:\-]/g,'').toUpperCase();
   if(!code)return '';
-  const h=opts&&opts.height||48;
-  const showText=!(opts&&opts.noText);
-  // 6-bit patterns for 0-9 A-Z and a few separators — dense enough for clear laser/camera scans when printed
-  const alphabet='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ|-_.';
-  const patterns=[];
-  for(let i=0;i<40;i++){
-    // deterministic 6-bar pattern per symbol
-    let bits=((i*37+11)&0x3f).toString(2).padStart(6,'0');
-    if(bits[0]==='0'&&bits[5]==='0')bits='1'+bits.slice(1,5)+'1';
-    patterns.push(bits);
+  const mods=code128Modules(code);
+  if(!mods)return '';
+  const unit=opts.unit||1.2,h=opts.height||26,showText=!opts.noText,quiet=10;
+  const textPx=showText?10:0;
+  const W=mods.length+quiet*2,H=(h+textPx)/unit;
+  let d='';
+  for(let k=0;k<mods.length;){
+    if(mods[k]!=='1'){k++;continue}
+    let e=k;while(e<mods.length&&mods[e]==='1')e++;
+    d+='M'+(k+quiet)+' 0h'+(e-k)+'v'+(h/unit)+'h-'+(e-k)+'z';
+    k=e;
   }
-  let bars='110100100'; // quiet-ish start
-  for(let i=0;i<code.length;i++){
-    const idx=alphabet.indexOf(code[i]);
-    bars+=patterns[idx>=0?idx:0]+'0';
-  }
-  bars+='1100011101011'; // stop
-  const unit=opts&&opts.unit||2;
-  let x=0;let rects='';
-  for(let i=0;i<bars.length;i++){
-    if(bars[i]==='1')rects+=`<rect x="${x}" y="0" width="${unit}" height="${h}" fill="#000"/>`;
-    x+=unit;
-  }
-  const w=Math.max(x,40);
-  const label=showText?`<text x="${w/2}" y="${h+12}" text-anchor="middle" font-size="10" font-family="monospace">${esc(code.length>42?code.slice(0,20)+'…'+code.slice(-18):code)}</text>`:'';
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h+(showText?16:0)}" viewBox="0 0 ${w} ${h+(showText?16:0)}" role="img" aria-label="${esc(code)}">${rects}${label}</svg>`;
+  const label=showText?`<text x="${W/2}" y="${(h+8.5)/unit}" text-anchor="middle" font-size="${8.5/unit}" font-family="monospace">${esc(code.length>40?code.slice(0,18)+'…'+code.slice(-16):code)}</text>`:'';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(W*unit)}" height="${Math.round(h+textPx)}" viewBox="0 0 ${W} ${H}" shape-rendering="crispEdges" role="img" aria-label="${esc(code)}"><path d="${d}" fill="#000"/>${label}</svg>`;
 }
 
 /** Short receipt lookup key (unique txn id only — full sale lives in the database). */
@@ -6339,7 +6390,10 @@ function secStock(b,a){
   let body='';
   if(tab==='overview'){
     const q=(S.stockSearch||'').toLowerCase();
+    const sf=S.stockFilter||'all';
     let list=sortAZ(products);
+    if(sf==='low')list=list.filter(p=>(p.stock||0)<=(p.reorder||5));
+    else if(sf==='expiry')list=list.filter(p=>p.expiry&&String(p.expiry)<=addDays(today(),30));
     if(q)list=list.filter(p=>((p.name||'')+(p.sku||'')+(p.barcode||'')+(p.sub||'')).toLowerCase().includes(q));
   const stockRow=(p,ind)=>`<tr class="border-t ${(p.stock||0)<=(p.reorder||5)?'bg-amber-50/50':''}">
         <td class="px-3 py-2 font-medium ${ind?'pl-8':''}">${esc(p.name)}<p class="text-xs text-slate-400">${esc(p.sub||p.category||'')}</p></td>
@@ -6354,11 +6408,12 @@ function secStock(b,a){
         <td class="px-3 py-2 text-xs">${p.reorder||5}</td></tr>`;
     body=`<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
       <div class="rounded-xl border p-3 bg-white"><p class="text-xs text-slate-500">Products</p><p class="text-xl font-bold">${products.length}</p></div>
-      <div class="rounded-xl border p-3 bg-amber-50"><p class="text-xs">Low stock</p><p class="text-xl font-bold text-amber-900">${low.length}</p></div>
-      <div class="rounded-xl border p-3 bg-red-50"><p class="text-xs">Near expiry</p><p class="text-xl font-bold text-red-800">${expiring.length}</p></div>
+      <button type="button" data-stock-filter="low" class="text-left rounded-xl border p-3 bg-amber-50 ${S.stockFilter==='low'?'ring-2 ring-amber-500':''}"><p class="text-xs">Low stock</p><p class="text-xl font-bold text-amber-900">${low.length}</p></button>
+      <button type="button" data-stock-filter="expiry" class="text-left rounded-xl border p-3 bg-red-50 ${S.stockFilter==='expiry'?'ring-2 ring-red-500':''}"><p class="text-xs">Near expiry</p><p class="text-xl font-bold text-red-800">${expiring.length}</p></button>
       <div class="rounded-xl border p-3 bg-emerald-50"><p class="text-xs">Stock value</p><p class="text-xl font-bold text-emerald-900">${kes(stockValueOf(b))}</p></div>
     </div>
     <div class="flex flex-col sm:flex-row gap-2 mb-3">
+      ${sf!=='all'?`<button type="button" data-stock-filter="all" class="px-3 py-2 rounded-xl border text-sm font-semibold bg-slate-800 text-white">Showing ${sf==='low'?'low stock':'near expiry'} only - show all ✕</button>`:''}
       <input id="stockSearch" value="${esc(S.stockSearch||'')}" placeholder="Search name, SKU, barcode…" class="flex-1 border rounded-xl px-3 py-2 text-sm"/>
       <div class="flex gap-2">
         <input id="stockBarcodeScan" class="border rounded-xl px-3 py-2 text-sm w-40" placeholder="Scan barcode"/>
@@ -6369,7 +6424,7 @@ function secStock(b,a){
       <table class="w-full text-sm min-w-[720px]"><thead class="text-left text-slate-500 text-xs bg-slate-50"><tr>
         <th class="px-3 py-2">Product</th><th class="px-3 py-2">SKU</th><th class="px-3 py-2">Barcode</th><th class="px-3 py-2">Unit</th><th class="px-3 py-2">Stock (full + left)</th><th class="px-3 py-2">Batch</th><th class="px-3 py-2">Expiry</th><th class="px-3 py-2">Reorder</th>
       </tr></thead><tbody>
-      ${groupProducts(list).map(g=>{if(g.items.length===1)return stockRow(g.items[0],false);const open=grpOpen(g.key,!!q);const lowN=g.items.filter(p=>(p.stock||0)<=(p.reorder||5)).length;return `<tr class="border-t bg-slate-50"><td colspan="9" class="px-3 py-2"><button type="button" data-grp="${esc(g.key)}" class="w-full flex justify-between text-left font-semibold"><span><span class="inline-block w-4">${open?'▾':'▸'}</span> ${esc(g.label)}</span><span class="text-xs font-normal text-slate-500">${g.items.length} items${lowN?' · <b class=\"text-amber-700\">'+lowN+' low</b>':''}</span></button></td></tr>${open?g.items.map(p=>stockRow(p,true)).join(''):''}`}).join('')||'<tr><td colspan="9" class="px-3 py-8 text-center text-slate-400">No products</td></tr>'}
+      ${groupProducts(list).map(g=>{if(g.items.length===1)return stockRow(g.items[0],false);const open=grpOpen(g.key,!!q||sf!=='all');const lowN=g.items.filter(p=>(p.stock||0)<=(p.reorder||5)).length;return `<tr class="border-t bg-slate-50"><td colspan="9" class="px-3 py-2"><button type="button" data-grp="${esc(g.key)}" class="w-full flex justify-between text-left font-semibold"><span><span class="inline-block w-4">${open?'▾':'▸'}</span> ${esc(g.label)}</span><span class="text-xs font-normal text-slate-500">${g.items.length} items${lowN?' · <b class=\"text-amber-700\">'+lowN+' low</b>':''}</span></button></td></tr>${open?g.items.map(p=>stockRow(p,true)).join(''):''}`}).join('')||'<tr><td colspan="9" class="px-3 py-8 text-center text-slate-400">No products</td></tr>'}
       </tbody></table>
     </div>`;
   } else if(tab==='receive'||tab==='issue'||tab==='adjust'){
@@ -6452,25 +6507,25 @@ function printProductPriceTags(products){
     const name=String(p.name||'').slice(0,48);
     // Keep alphanumeric barcodes (do not strip letters)
     let bc='';
-    try{ if(code) bc=barcodeSvg(code,{height:40,unit:2}); }catch(e){ bc=''; }
+    try{ if(code) bc=barcodeSvg(code,{height:30,unit:1.2,noText:true}); }catch(e){ bc=''; }
     const priceTxt=cur+' '+price.toLocaleString('en-KE',{minimumFractionDigits:0,maximumFractionDigits:2});
     return '<div class="tag"><div class="shop">'+esc(shop)+'</div><div class="name">'+esc(name)+'</div><div class="price">'+esc(priceTxt)+'</div><div class="bc">'+(bc||'<span class="muted">No barcode</span>')+'</div><div class="code">'+esc(code||'—')+'</div></div>';
   }).join('');
   const html='<!DOCTYPE html><html><head><meta charset="utf-8"/><title>Price tags - '+esc(shop)+'</title>'
     +'<style>'
-    +'@page{margin:8mm}'
+    +'@page{margin:6mm}'
     +'body{font-family:system-ui,Segoe UI,sans-serif;margin:0;padding:8px;color:#0f172a;background:#fff}'
     +'.toolbar{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc}'
     +'.toolbar button{padding:8px 14px;border-radius:8px;border:1px solid #cbd5e1;background:#0f766e;color:#fff;font-weight:600;cursor:pointer}'
     +'.toolbar button.secondary{background:#fff;color:#0f172a}'
-    +'.sheet{display:flex;flex-wrap:wrap;gap:6px}'
-    +'.tag{width:48mm;min-height:28mm;border:1px dashed #94a3b8;border-radius:4px;padding:4px 6px;box-sizing:border-box;page-break-inside:avoid;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;background:#fff}'
-    +'.shop{font-size:8px;color:#64748b;margin-bottom:1px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
-    +'.name{font-size:11px;font-weight:600;line-height:1.2;max-height:2.4em;overflow:hidden}'
-    +'.price{font-size:16px;font-weight:800;margin:2px 0}'
+    +'.sheet{display:flex;flex-wrap:wrap;gap:3px}'
+    +'.tag{width:38mm;min-height:21mm;border:1px dashed #94a3b8;border-radius:3px;padding:2px 3px;box-sizing:border-box;page-break-inside:avoid;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;background:#fff}'
+    +'.shop{font-size:6.5px;color:#64748b;margin-bottom:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+    +'.name{font-size:8.5px;font-weight:600;line-height:1.15;max-height:2.3em;overflow:hidden}'
+    +'.price{font-size:13px;font-weight:800;margin:1px 0}'
     +'.bc{width:100%;overflow:hidden}'
-    +'.bc svg{max-width:100%;height:auto;display:block;margin:0 auto}'
-    +'.code{font-size:9px;font-family:ui-monospace,monospace;color:#334155;word-break:break-all}'
+    +'.bc svg{width:100%;max-height:9mm;height:auto;display:block;margin:0 auto}'
+    +'.code{font-size:7.5px;line-height:1.1;font-family:ui-monospace,monospace;color:#334155;word-break:break-all}'
     +'.muted{font-size:9px;color:#94a3b8}'
     +'@media print{body{padding:0}.toolbar{display:none!important}.tag{border-style:solid;border-color:#cbd5e1}}'
     +'</style></head><body>'
@@ -6543,7 +6598,7 @@ function secProducts(b,a){
     <td class="px-2 py-2 ${ind?'pl-5':''}">${productThumb(p,40)}</td>
     <td class="px-2 py-2"><textarea data-pname="${p.id}" rows="2" class="pname-box w-full min-w-[230px] border rounded-lg px-2 py-1 text-sm leading-snug resize-none overflow-hidden" title="${esc(p.name)}">${esc(p.name)}</textarea></td>
     <td class="px-2 py-2"><input data-psku="${p.id}" value="${esc(p.sku||'')}" class="w-24 border rounded-lg px-2 py-1 text-xs" placeholder="SKU"/></td>
-    <td class="px-2 py-2"><input data-pbarcode="${p.id}" data-scan-target="row" value="${esc(p.barcode||'')}" class="w-28 border rounded-lg px-2 py-1 text-xs" placeholder="Barcode"/>${p.barcode?`<div class="mt-1 overflow-x-auto">${barcodeSvg(p.barcode,{height:28})}</div>`:''}</td>
+    <td class="px-2 py-2"><input data-pbarcode="${p.id}" data-scan-target="row" value="${esc(p.barcode||'')}" class="w-28 border rounded-lg px-2 py-1 text-xs" placeholder="Barcode"/>${p.barcode?`<div class="mt-1 overflow-x-auto">${barcodeSvg(p.barcode,{height:20,unit:1,noText:true})}</div>`:''}</td>
     <td class="px-2 py-2"><input data-psub="${p.id}" value="${esc(p.sub||'')}" class="w-32 border rounded-lg px-2 py-1 text-sm" placeholder="Sub"/></td>
     <td class="px-2 py-2"><select data-punit="${p.id}" class="border rounded-lg px-1 py-1 text-xs max-w-[100px]">
       ${UNIT_OPTIONS.map(u=>`<option value="${u.id}" ${productPriceUnit(p)===u.id?'selected':''}>${esc(u.suffix)}</option>`).join('')}
@@ -7836,19 +7891,6 @@ function secSettings(b,a){
       <button type="button" data-cotm-resolve="${esc(c.id)}" class="text-xs px-2 py-1 rounded-lg border bg-white font-medium">Mark resolved</button>
     </div>`).join(''):'<p class="text-sm text-slate-500">No open conflicts. Offline sales from all tills merge automatically.</p>';
   return `<div class="space-y-6 max-w-xl">
-  <div class="bg-white rounded-2xl border p-6" id="acctBox">
-    <h3 class="font-semibold mb-1">My account</h3>
-    <p class="text-xs text-slate-500 mb-3">Your sign-in and contact details. Changing the email or password needs your current password.</p>
-    <form id="acctForm" class="grid sm:grid-cols-2 gap-2 text-sm" autocomplete="off">
-      <label class="block"><span class="text-xs text-slate-500">Full name</span><input name="name" value="${esc((currentUser()||{}).name||'')}" class="border rounded-xl px-3 py-2 w-full"/></label>
-      <label class="block"><span class="text-xs text-slate-500">Phone</span><input name="phone" value="${esc((currentUser()||{}).phone||'')}" class="border rounded-xl px-3 py-2 w-full"/></label>
-      <label class="block sm:col-span-2"><span class="text-xs text-slate-500">Email (used to sign in)</span><input name="email" type="email" value="${esc((currentUser()||{}).email||'')}" class="border rounded-xl px-3 py-2 w-full"/></label>
-      <label class="block"><span class="text-xs text-slate-500">New password (leave blank to keep)</span><input name="newPassword" type="password" autocomplete="new-password" minlength="8" class="border rounded-xl px-3 py-2 w-full"/></label>
-      <label class="block"><span class="text-xs text-slate-500">Current password (for email / password changes)</span><input name="currentPassword" type="password" autocomplete="current-password" class="border rounded-xl px-3 py-2 w-full"/></label>
-      <p id="acctMsg" class="sm:col-span-2 text-xs hidden"></p>
-      <button class="sm:col-span-2 py-2.5 rounded-xl text-white font-semibold" style="background:${a}">Save account details</button>
-    </form>
-  </div>
   <div class="bg-white rounded-2xl border p-6" id="bizDetailsBox">
     <h3 class="font-semibold mb-1">Business details</h3>
     <p class="text-xs text-slate-500 mb-3">Shown on receipts, invoices, the shop header, your workers' screens and to the platform admin. Changes apply everywhere as soon as you save.</p>
@@ -9208,7 +9250,7 @@ const requireWorkerSalePw=document.getElementById('requireWorkerSalePw');
     }catch(err){say(err.message||'Could not save')}
   };
   const ar=document.getElementById('appRefresh');
-  if(ar)ar.onclick=function(){ar.disabled=true;ar.textContent='Updating...';
+  if(ar)ar.onclick=function(){if(window.bhRunUpdate){window.bhRunUpdate();return}ar.disabled=true;ar.textContent='Updating...';
     Promise.resolve().then(function(){return navigator.serviceWorker?navigator.serviceWorker.getRegistrations().then(function(rs){return Promise.all(rs.map(function(r){return r.unregister()}))}):0})
       .then(function(){return window.caches?caches.keys().then(function(ks){return Promise.all(ks.filter(function(k){return /^bh-offline-/.test(k)}).map(function(k){return caches.delete(k)}))}):0})
       .then(function(){location.reload()}).catch(function(){location.reload()})};
@@ -9800,6 +9842,8 @@ render();
   if(ss)ss.oninput=()=>{S.search=ss.value;clearTimeout(S._st);S._st=setTimeout(render,150)};
   const ps=document.getElementById('prodSearch');
   if(ps)ps.oninput=()=>{S.prodSearch=ps.value;clearTimeout(S._pst);S._pst=setTimeout(render,150)};
+  document.querySelectorAll('[data-stock-filter]').forEach(function(btn){btn.onclick=function(){const v=btn.getAttribute('data-stock-filter');S.stockFilter=(S.stockFilter===v&&v!=='all')?'all':v;S.invTab='overview';render()}});
+  document.querySelectorAll('[data-dash-stock]').forEach(function(btn){btn.onclick=function(){S.stockFilter=btn.getAttribute('data-dash-stock');S.invTab='overview';S.stockSearch='';goApp('stock')}});
   const stockS=document.getElementById('stockSearch');
   if(stockS)stockS.oninput=()=>{S.stockSearch=stockS.value;clearTimeout(S._sts);S._sts=setTimeout(render,150)};
 
@@ -12376,7 +12420,7 @@ setInterval(function(){
     var reloaded=false;
     navigator.serviceWorker.addEventListener('controllerchange',function(){
       /* installed app: pick up the new version by itself when nobody is mid-sale */
-      if(!had||reloaded)return;
+      if(!had||reloaded||window.__bhUpdating)return;
       try{
         var m=document.getElementById('modal');var ae=document.activeElement;
         var busy=(m&&!m.classList.contains('hidden'))||(ae&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))||((typeof biz==='function'&&biz()&&(biz().cart||[]).length)||false);
@@ -12385,6 +12429,131 @@ setInterval(function(){
       reloaded=true;location.reload();
     });
   }
+})();
+</script>
+<script>
+/* Version badge + full app update. Lives in its own block; uses the app's globals (S, toast, fullServerSync...). */
+(function(){
+  var APP=window.BH_APP||{};
+  var known=/^[0-9a-f]{6,}$/i.test(String(APP.build||''));   /* false when served by a plain static host (no server injection) */
+  var st={latest:null,busy:false};
+  var el=null,txt=null,btn=null,ov=null;
+  function sleep(ms){return new Promise(function(r){setTimeout(r,ms)})}
+  function within(p,ms){return Promise.race([Promise.resolve(p),new Promise(function(r){setTimeout(function(){r('timeout')},ms)})])}
+  function mount(){
+    if(el)return el;
+    el=document.createElement('div');el.id='bhVer';
+    el.innerHTML='<span class="dot"></span><span class="v"></span><button type="button">Update</button>';
+    document.body.appendChild(el);txt=el.querySelector('.v');btn=el.querySelector('button');btn.onclick=function(){run()};
+    ov=document.createElement('div');ov.id='bhUpd';
+    ov.innerHTML='<div class="card"><div class="spin"></div><h3></h3><p></p><button type="button">Close</button></div>';
+    document.body.appendChild(ov);ov.querySelector('button').onclick=function(){ov.classList.remove('show','err')};
+    return el;
+  }
+  function onDashboard(){
+    try{
+      if(typeof S==='undefined')return false;
+      if(S.view==='app'||S.view==='worker')return (S.appView||'dashboard')==='dashboard';
+      if(S.view==='admin')return (S.adminTab||'overview')==='overview';
+    }catch(e){}
+    return false;
+  }
+  function newer(){return !!(known&&st.latest&&st.latest.build&&st.latest.build!==APP.build)}
+  function paint(){
+    mount();
+    var show=onDashboard()||st.busy;
+    el.classList.toggle('show',show);document.body.classList.toggle('has-bhver',show);
+    if(!show)return;
+    var n=newer(),cur='v'+(APP.version&&APP.version.indexOf('__BH')!==0?APP.version:'?');
+    el.classList.toggle('new',n);
+    txt.textContent=n?cur+' → v'+st.latest.version+(st.latest.version===APP.version?' (new build)':'')+' ready':cur;
+    btn.textContent=n?'Update now':'Update';
+    el.title='Version '+cur.slice(1)+(known?' (build '+APP.build+')':'')+(n?' - a newer version is ready, press Update now':' - press Update to check for a new version and refresh');
+  }
+  window.bhVerPaint=paint;
+  function overlay(title,msg,err){mount();ov.classList.add('show');ov.classList.toggle('err',!!err);ov.querySelector('h3').textContent=title;ov.querySelector('p').textContent=msg||''}
+  function check(){
+    if(navigator.onLine===false)return;
+    fetch('/api/version?_='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(v){if(v&&v.version){st.latest=v;paint()}}).catch(function(){});
+  }
+  async function refreshSW(v){
+    if(!('serviceWorker' in navigator)||!window.caches)return;
+    var reg=null;try{reg=await navigator.serviceWorker.getRegistration('/')}catch(e){}
+    if(reg){
+      try{await reg.update()}catch(e){}
+      var w=reg.installing||reg.waiting;
+      if(w&&w.state!=='activated'&&w.state!=='redundant'){
+        await within(new Promise(function(res){w.addEventListener('statechange',function(){if(w.state==='activated'||w.state==='redundant')res()})}),25000);
+      }
+    }
+    var names=await caches.keys(),want='bh-offline-'+v.build,ready=false;
+    if(names.indexOf(want)>=0){try{var c=await caches.open(want);ready=!!(await c.match('/index.html'))}catch(e){}}
+    if(!ready){   /* new shell not stored: wipe the old shell + worker; the fresh load rebuilds both (we confirmed we are online) */
+      if(reg){try{await reg.unregister()}catch(e){}}
+      await Promise.all(names.filter(function(n){return /^bh-offline-/.test(n)}).map(function(n){return caches.delete(n)}));
+    }else{
+      await Promise.all(names.filter(function(n){return /^bh-offline-/.test(n)&&n!==want}).map(function(n){return caches.delete(n)}));
+    }
+  }
+  async function run(){
+    if(st.busy)return;
+    st.busy=true;window.__bhUpdating=true;paint();
+    try{
+      overlay('Updating MyBusinessHub','Checking for the latest version...');
+      if(navigator.onLine===false)throw new Error('You are offline. Connect to the internet and press Update again. Nothing was changed.');
+      var v=null;
+      try{var r=await fetch('/api/version?_='+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;v=await r.json()}catch(e){throw new Error('Could not reach the server. Check your connection and try again. Nothing was changed.')}
+      st.latest=v;
+      overlay('Updating MyBusinessHub','Saving your latest data...');
+      try{if(typeof fullServerSync==='function')await within(fullServerSync({quiet:true}),12000);else if(typeof flushOfflineSales==='function')flushOfflineSales()}catch(e){}
+      try{if(typeof flushDirtyBusinesses==='function')await within(flushDirtyBusinesses(),8000)}catch(e){}
+      overlay('Updating MyBusinessHub','Downloading version v'+v.version+'...');
+      var pr=await fetch('/index.html',{cache:'reload'});     /* refreshes the browser copy of the page itself */
+      if(!pr.ok)throw new Error('The server did not return the new version. Try again in a moment. Nothing was changed.');
+      var html=await pr.text();
+      if(known&&html.indexOf("build:'"+v.build+"'")<0)throw new Error('The server is still switching to the new version. Wait a few seconds and press Update again. Nothing was changed.');
+      await refreshSW(v);
+      try{localStorage.setItem('bh_upd_target',JSON.stringify({build:v.build,version:v.version,from:(APP.version||'')+'/'+(APP.build||''),at:Date.now()}))}catch(e){}
+      overlay('Updating MyBusinessHub','Restarting on v'+v.version+'... your data is kept.');
+      await sleep(600);
+      var u=new URL(location.href);u.searchParams.set('_u',v.build);location.replace(u.toString());
+    }catch(e){
+      st.busy=false;window.__bhUpdating=false;paint();
+      overlay('Update not completed',(e&&e.message)||'Something went wrong. Try again.',true);
+    }
+  }
+  window.bhRunUpdate=run;
+  window.bhVerCheck=check;
+  /* after the restart: confirm we really are on the new build (retry once with a full reset if the old page came back) */
+  function afterRestart(){
+    try{
+      var u=new URL(location.href);
+      if(u.searchParams.has('_u')){u.searchParams.delete('_u');history.replaceState(null,'',u.pathname+u.search+u.hash)}
+      var t=null;try{t=JSON.parse(localStorage.getItem('bh_upd_target')||'null')}catch(e){}
+      if(!t)return;
+      try{localStorage.removeItem('bh_upd_target')}catch(e){}
+      if(Date.now()-(t.at||0)>10*60000)return;
+      if(!known||APP.build===t.build){
+        setTimeout(function(){try{toast('Updated to v'+APP.version+' - you are on the latest version')}catch(e){}},1500);
+        try{sessionStorage.removeItem('bh_upd_retry')}catch(e){}
+        return;
+      }
+      var tried=false;try{tried=!!sessionStorage.getItem('bh_upd_retry');sessionStorage.setItem('bh_upd_retry','1')}catch(e){}
+      if(tried){setTimeout(function(){overlay('Update not completed','This device is still showing an older copy. Close the app completely, open it again, then press Update.',true)},800);return}
+      (async function(){
+        try{
+          var rs=await navigator.serviceWorker.getRegistrations();await Promise.all(rs.map(function(x){return x.unregister()}));
+          var ks=await caches.keys();await Promise.all(ks.filter(function(k){return /^bh-offline-/.test(k)}).map(function(k){return caches.delete(k)}));
+        }catch(e){}
+        try{localStorage.setItem('bh_upd_target',JSON.stringify({build:t.build,version:t.version,from:t.from,at:Date.now()}))}catch(e){}
+        var u2=new URL(location.href);u2.searchParams.set('_u',t.build+'-'+Date.now());location.replace(u2.toString());
+      })();
+    }catch(e){}
+  }
+  document.addEventListener('DOMContentLoaded',function(){mount();paint();afterRestart();setTimeout(check,2500)});
+  setInterval(check,300000);
+  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')check()});
+  window.addEventListener('online',check);
 })();
 </script>
 </body>
