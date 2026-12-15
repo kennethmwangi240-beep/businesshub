@@ -1,3 +1,19 @@
+## v2.5.1
+- Theme and sidebar colour are now saved on the business, so laptop and desktop (and every device) look the same. Change them once in Settings.
+- Products table: long names wrap in a full-width box (no more hidden text); subcategory column wider.
+
+## v2.5.0
+- M-Pesa without Daraja: the cashier picks Till number or Paybill and completes the sale; the M-Pesa code is optional (still checked and de-duplicated if typed). Recorded on the sale and shown on the receipt.
+
+## v2.4.1
+- Packs of exactly 1 kg / 1 L / 1 m can now be sold in parts (e.g. 0.5 kg of a 1 kg pack): price and stock deduct proportionally, stock shows e.g. "4 + 0.5 kg".
+
+## v2.4.0
+- Settings: new "Business details" form (name, phone, email, address, city, KRA PIN). Saves to the business and syncs to receipts, headers, workers and the admin.
+- Admin overview now shows the live owner account name/email/phone (edits in "My account" appear immediately).
+- Worker menu and pages: per-menu active colours, tinted page + header.
+- Owner dashboard "Low stock & expiry": flashing danger card, out-of-stock and expired items included, stock bars, days-to-expiry, counts.
+
 ## v2.3.1
 - "Print receipt only" (reprint) now prints straight to the connected printer like after a sale, no print dialog.
 

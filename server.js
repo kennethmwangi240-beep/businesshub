@@ -1637,9 +1637,10 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, {
       clients: clients.map(publicUser),
       businesses: bizs.map((b) => {
-        const ownerName = b.ownerName || b.uname || '';
-        const ownerEmail = b.ownerEmail || b.uemail || '';
-        const ownerPhone = b.ownerPhone || b.uphone || b.phone || '';
+        // the account row is the source of truth (the client edits it in Settings); old copies inside the business only fill gaps
+        const ownerName = b.uname || b.ownerName || '';
+        const ownerEmail = b.uemail || b.ownerEmail || '';
+        const ownerPhone = b.uphone || b.ownerPhone || b.phone || '';
         const createdAt = b.createdAt || (b.biz_created ? new Date(b.biz_created).toISOString() : null);
         return {
           id: b.id,
