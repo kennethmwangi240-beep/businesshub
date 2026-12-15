@@ -38,6 +38,14 @@ if(window.refreshInstallUI)refreshInstallUI();if(window.toast)toast('MyBusinessH
 <style>
 *{box-sizing:border-box}body{font-family:Inter,system-ui,sans-serif;background:linear-gradient(165deg,#dbeafe 0%,#f0fdf4 35%,#f8fafc 70%,#fef3c7 100%);background-attachment:fixed;margin:0;min-height:100vh}
 .hidden{display:none!important}:root{--accent:#0d9488;--sidebar-w:220px}
+@keyframes bhPulse{0%,100%{opacity:1}50%{opacity:.45}}
+@keyframes bhRing{0%{box-shadow:0 0 0 0 rgba(220,38,38,.6)}100%{box-shadow:0 0 0 10px rgba(220,38,38,0)}}
+.bh-blink{animation:bhPulse 1s ease-in-out infinite}
+.bh-alert-danger{background:#fef2f2;border-color:#fca5a5!important;animation:bhRing 1.6s ease-out infinite}
+.bh-alert-warn{background:#fffbeb;border-color:#fcd34d!important}
+.bh-dot{display:inline-block;width:10px;height:10px;border-radius:50%}
+.bh-dot-red{background:#dc2626;animation:bhPulse .9s ease-in-out infinite}.bh-dot-amber{background:#f59e0b;animation:bhPulse 1.6s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.bh-blink,.bh-alert-danger,.bh-dot-red,.bh-dot-amber{animation:none}}
 .pos-product-grid,.pos-sub-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))!important;gap:12px}
 .pos-product-grid>.pgroup{grid-column:1/-1!important;min-width:0}
 .pcard{display:flex;flex-direction:column;min-width:0;text-align:left}
@@ -209,8 +217,15 @@ html[data-theme="warm"] body{background:linear-gradient(165deg,#ffedd5 0%,#fef3c
 #workerLayout{display:flex;min-height:100vh;width:100%;box-sizing:border-box;background:linear-gradient(180deg,#e0f2fe 0%,#f1f5f9 50%)}
 #workerSidebar{width:220px;min-width:220px;background:#0f172a;color:#e2e8f0;display:flex;flex-direction:column;position:fixed;top:0;left:0;bottom:0;z-index:50;box-sizing:border-box;overflow-y:auto;transition:transform .2s ease}
 #workerSidebar .w-nav{display:block;width:100%;text-align:left;padding:10px 14px;margin:2px 8px;border-radius:8px;font-size:13px;color:#cbd5e1;border:0;background:transparent;cursor:pointer;box-sizing:border-box}
-#workerSidebar .w-nav:hover{background:rgba(255,255,255,.08);color:#fff}
-#workerSidebar .w-nav.active{background:rgba(255,255,255,.15);color:#fff;font-weight:600}
+#workerSidebar{background:linear-gradient(180deg,#0f172a 0%,#1e1b4b 55%,#134e4a 100%)}
+#workerSidebar .w-nav{display:flex;align-items:center;gap:10px;border-left:4px solid transparent}
+#workerSidebar .w-dot{width:9px;height:9px;border-radius:50%;background:var(--c);flex:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 30%,transparent)}
+#workerSidebar .w-nav:hover{background:color-mix(in srgb,var(--c) 28%,transparent);color:#fff}
+#workerSidebar .w-nav.active{background:var(--c);color:#fff;font-weight:700;border-left-color:#fff;box-shadow:0 4px 14px color-mix(in srgb,var(--c) 45%,transparent)}
+#workerSidebar .w-nav.active .w-dot{background:#fff;box-shadow:none}
+#workerLayout{background:linear-gradient(180deg,color-mix(in srgb,var(--wc,#0ea5e9) 16%,#f8fafc) 0%,#f1f5f9 45%,color-mix(in srgb,var(--wc,#0ea5e9) 8%,#f8fafc) 100%)}
+#workerMain header{border-bottom:3px solid var(--wc,#0ea5e9)}
+#workerMain .worker-content h2,#workerMain .worker-content h3{color:color-mix(in srgb,var(--wc,#0ea5e9) 55%,#0f172a)}
 #workerMain{margin-left:220px;flex:1;min-width:0;width:auto;display:flex;flex-direction:column;min-height:100vh;box-sizing:border-box}
 #workerMain header{background:rgba(255,255,255,.95);border-bottom:1px solid #e2e8f0;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:8px;position:sticky;top:0;z-index:10;box-sizing:border-box}
 #workerMain .worker-content{padding:16px;width:100%;max-width:1100px;margin:0 auto;box-sizing:border-box}
@@ -977,6 +992,19 @@ html[data-theme="dark"] .bh-brand-name{text-shadow:0 2px 0 rgba(0,0,0,.45),0 4px
 }
 </style>
 
+<style id="bhWorkerTheme">
+/* worker side: active colours (loaded last so it wins over the older layout rules) */
+html body #workerSidebar{background:linear-gradient(180deg,#0f172a 0%,#1e1b4b 55%,#134e4a 100%)!important}
+html body #workerSidebar .w-nav{display:flex!important;align-items:center!important;gap:10px!important;border-left:4px solid transparent!important;color:#e2e8f0!important}
+html body #workerSidebar .w-nav .w-dot{width:9px;height:9px;border-radius:50%;background:var(--c);flex:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 35%,transparent)}
+html body #workerSidebar .w-nav:hover{background:color-mix(in srgb,var(--c) 30%,transparent)!important;color:#fff!important}
+html body #workerSidebar .w-nav.active{background:var(--c)!important;color:#fff!important;font-weight:700!important;border-left-color:#fff!important;box-shadow:0 4px 14px color-mix(in srgb,var(--c) 50%,transparent)}
+html body #workerSidebar .w-nav.active .w-dot{background:#fff;box-shadow:none}
+html body #workerLayout{background:linear-gradient(180deg,color-mix(in srgb,var(--wc,#0ea5e9) 22%,#f8fafc) 0%,#f1f5f9 45%,color-mix(in srgb,var(--wc,#0ea5e9) 12%,#f8fafc) 100%)!important}
+html body #workerMain header{border-bottom:4px solid var(--wc,#0ea5e9)!important;background:linear-gradient(90deg,#fff 55%,color-mix(in srgb,var(--wc,#0ea5e9) 14%,#fff))!important}
+html body #workerMain .worker-content h2,html body #workerMain .worker-content h3{color:color-mix(in srgb,var(--wc,#0ea5e9) 60%,#0f172a)}
+html body #workerMain .worker-content .rounded-2xl.border{border-top:3px solid color-mix(in srgb,var(--wc,#0ea5e9) 55%,#fff)}
+</style>
 </head>
 <body>
 <div id="root"></div>
@@ -2418,6 +2446,12 @@ function productPackQty(p){
   const n=Number(p&&p.packQty);
   return n>0?n:1;
 }
+/** true when a pack holds measurable content that can be sold in parts: 20 kg bag, but also a 1 kg pack sold as 0.5 kg */
+function productHasContent(p){
+  const q=productPackQty(p);if(q>1)return true;
+  const pu=productPackUnit(p),base=productPriceUnit(p);
+  return !unitMeta(pu).whole&&!unitsCompatible(pu,base);
+}
 function productPackUnit(p){
   if(p&&p.packUnit)return unitMeta(p.packUnit).id;
   return unitMeta(p&&p.unit||'pc').id;
@@ -2468,7 +2502,7 @@ function sellFactor(p, sellUnit){
   if(subQ>0&&sellU===productSubUnit(p)&&sellU!==packU&&sellU!==priceUnit){
     return {factor:subQ/packQ,ok:true};
   }
-  if(packQ>1&&unitsCompatible(sellU,packU)){
+  if(productHasContent(p)&&unitsCompatible(sellU,packU)){
     const f=unitToBase(sellU)/(packQ*unitToBase(packU));
     return {factor:f>0?f:1,ok:true};
   }
@@ -2502,7 +2536,7 @@ function bestSellUnit(p){
   const packQ=productPackQty(p);
   const packU=productPackUnit(p);
   const st=Number(p&&p.stock)||0;
-  if(!(packQ>1))return base;
+  if(!productHasContent(p))return base;
   if(st>1e-9 && st<1-1e-9)return packU;
   // Full unit(s) left but user may still want content unit later — default to whole
   return base;
@@ -2548,7 +2582,7 @@ function calcCartPricing(p, sellUnit, qty){
   const subQ=productSubQty(p);
   if(sellU!==priceUnit){
     if(subQ>0&&sellU===productSubUnit(p)&&Number(p.priceSub)>0)unitPrice=money(p.priceSub);
-    else if(packQ>1&&sellU===packU&&Number(p.priceContent)>0)unitPrice=money(p.priceContent);
+    else if(productHasContent(p)&&sellU===packU&&Number(p.priceContent)>0)unitPrice=money(p.priceContent);
   }
   const lineTotal=money(unitPrice*qty);
   return {unitPrice,lineTotal,qty,sellUnit:sellU,listPrice,priceUnit,packQ,packU,ok:sf.ok,factor:sf.factor};
@@ -2578,8 +2612,8 @@ function stockLabel(p,short){
   const base=productPriceUnit(p);
   const packUs=unitSuffix(u);
   const baseUs=unitSuffix(base);
-  // Pack with content units (bag of 100 kg, roll of 100 m, box of 3 packets x 10 tablets, etc.)
-  if(q>1){
+  // Pack with content units (bag of 100 kg, roll of 100 m, 1 kg pack, box of 3 packets x 10 tablets, etc.)
+  if(productHasContent(p)){
     let whole=Math.floor(st+1e-9);
     let rem=(st-whole)*q;
     const rr=Math.round(rem);
@@ -2610,10 +2644,10 @@ function stockLabelHtml(p){
   const short=stockLabel(p,true);
   const st=fmtStock(p&&p.stock);
   const q=productPackQty(p);
-  if(q>1&&full!==st&&full!==short){
+  if(productHasContent(p)&&full!==st&&full!==short){
     return `<span class="font-semibold">${esc(short)}</span><span class="block text-[10px] text-slate-500 font-normal">${esc(full)}</span>`;
   }
-  if(q>1)return `<span class="font-semibold">${esc(short)}</span>`;
+  if(productHasContent(p))return `<span class="font-semibold">${esc(short)}</span>`;
   return `<span class="font-semibold">${esc(full)}</span>`;
 }
 function cartLineFromProduct(p, sellUnit, qty){
@@ -3728,11 +3762,22 @@ async function darajaStkPush(opts){
 function showStkModal(opts){
   const via=opts.result&&opts.result.via||'demo';
   const warn=opts.result&&opts.result.warning?('<p class="text-xs text-amber-700 bg-amber-50 rounded-lg p-2 mt-2 text-left">'+esc(opts.result.warning)+'</p>'):'';
-  const demoNote=via==='demo'?'<p class="text-xs text-slate-500 mt-2 text-left">Live STK is not active. Confirm with the real 10-character M-Pesa code from the customer SMS only — fake or empty codes are rejected. Add Daraja keys in Settings for STK push.</p>':'';
-  openModal('<div class="text-center py-2"><div class="w-16 h-16 mx-auto rounded-full bg-green-100 flex items-center justify-center text-2xl font-bold text-green-700 mb-3">M-PESA</div><h3 class="text-xl font-bold text-green-800">M-Pesa STK Push</h3><p class="text-sm text-slate-500 mt-1">'+esc(opts.phone)+'</p><p class="text-2xl font-bold mt-2">'+kes(opts.amount)+'</p><p class="text-xs text-slate-400">Ref '+esc(opts.orderRef||'')+'</p>'+(opts.till&&/^\d{4,10}$/.test(String(opts.till))?('<p class="text-sm mt-2">Till/Paybill <b>'+esc(opts.till)+'</b></p>'):'')+'<p class="text-sm text-slate-600 mt-3">'+(via==='daraja'||via==='proxy'?'Check your phone and enter M-Pesa PIN.':'Confirm payment below.')+'</p>'+demoNote+warn+'<input id="stkCode" class="w-full border rounded-xl px-3 py-2.5 mt-4 text-center" placeholder="10-character M-Pesa code from SMS" maxlength="12"/><button type="button" id="stkPaid" class="mt-3 w-full py-3 rounded-xl text-white font-semibold" style="background:'+(opts.color||'#16a34a')+'">I have paid — confirm</button><button type="button" id="stkCancel" class="mt-2 w-full py-2 text-sm text-slate-500">Cancel</button></div>');
+  const loose=via==='demo'&&!!opts.optionalCode;
+  const defCh=(opts.channel==='Paybill'||/paybill/i.test(String(opts.transactionType||'')))?'Paybill':'Till';
+  const chooser=loose?'<div class="mt-3 text-left"><p class="text-xs text-slate-500 mb-1">Customer paid to:</p><div class="grid grid-cols-2 gap-2"><label class="border rounded-xl p-2.5 text-sm text-center cursor-pointer"><input type="radio" name="stkCh" value="Till" '+(defCh==='Till'?'checked':'')+'/> Till number</label><label class="border rounded-xl p-2.5 text-sm text-center cursor-pointer"><input type="radio" name="stkCh" value="Paybill" '+(defCh==='Paybill'?'checked':'')+'/> Paybill</label></div></div>':'';
+  const demoNote=loose?'<p class="text-xs text-slate-500 mt-2 text-left">Live STK is not set up, so no prompt was sent. Choose how the customer paid and complete the sale. The M-Pesa code is optional.</p>':via==='demo'?'<p class="text-xs text-slate-500 mt-2 text-left">Live STK is not active. Confirm with the real 10-character M-Pesa code from the customer SMS only — fake or empty codes are rejected. Add Daraja keys in Settings for STK push.</p>':'';
+  openModal('<div class="text-center py-2"><div class="w-16 h-16 mx-auto rounded-full bg-green-100 flex items-center justify-center text-2xl font-bold text-green-700 mb-3">M-PESA</div><h3 class="text-xl font-bold text-green-800">M-Pesa STK Push</h3><p class="text-sm text-slate-500 mt-1">'+esc(opts.phone)+'</p><p class="text-2xl font-bold mt-2">'+kes(opts.amount)+'</p><p class="text-xs text-slate-400">Ref '+esc(opts.orderRef||'')+'</p>'+(opts.till&&/^\d{4,10}$/.test(String(opts.till))?('<p class="text-sm mt-2">Till/Paybill <b>'+esc(opts.till)+'</b></p>'):'')+'<p class="text-sm text-slate-600 mt-3">'+(via==='daraja'||via==='proxy'?'Check your phone and enter M-Pesa PIN.':'Confirm payment below.')+'</p>'+(loose?'':warn)+demoNote+chooser+'<input id="stkCode" class="w-full border rounded-xl px-3 py-2.5 mt-4 text-center" placeholder="'+(loose?'M-Pesa code from SMS (optional)':'10-character M-Pesa code from SMS')+'" maxlength="12"/><button type="button" id="stkPaid" class="mt-3 w-full py-3 rounded-xl text-white font-semibold" style="background:'+(opts.color||'#16a34a')+'">'+(loose?'Complete sale':'I have paid — confirm')+'</button><button type="button" id="stkCancel" class="mt-2 w-full py-2 text-sm text-slate-500">Cancel</button></div>');
   document.getElementById('stkCancel').onclick=closeModal;
   document.getElementById('stkPaid').onclick=function(){
     const raw=(document.getElementById('stkCode').value||'').trim();
+    if(loose){
+      const chEl=document.querySelector('input[name="stkCh"]:checked');const ch=chEl?chEl.value:defCh;
+      let code='';
+      if(raw){const v=isValidMpesaCode(raw);if(!v.ok){alert(v.error+' (or leave the code empty)');return}code=v.code}
+      closeModal();
+      if(opts.onDone)opts.onDone(code,ch);
+      return;
+    }
     const v=isValidMpesaCode(raw);
     if(!v.ok){alert(v.error);return}
     closeModal();
@@ -4188,6 +4233,19 @@ function isWorkerMode(){
   try{return !!(currentWorker()&&!db().session)}catch(e){return false}
 }
 
+/* Theme and sidebar colour belong to the business (so every device shows the same look), with the device copy only as a cache */
+function uiSaveToBiz(){
+  try{const b=biz();if(!b||isWorkerMode())return;
+    b.uiTheme=localStorage.getItem('bh_theme')||'light';b.uiSb=localStorage.getItem('bh_sb')||'auto';saveBiz(b)}catch(e){}
+}
+function uiSyncFromBiz(){
+  try{const b=biz();if(!b)return;
+    if(b.uiTheme||b.uiSb){
+      if(b.uiTheme){localStorage.setItem('bh_theme',b.uiTheme);S.theme=b.uiTheme}
+      if(b.uiSb)localStorage.setItem('bh_sb',b.uiSb);
+    }else if(!isWorkerMode()){uiSaveToBiz()}
+  }catch(e){}
+}
 function applySb(){
   try{
     const t=document.documentElement.getAttribute('data-theme')||'light';
@@ -4325,7 +4383,7 @@ function render(){
 }
 
 function _renderInner(){
-  try{applyTheme(S.theme||localStorage.getItem('bh_theme')||'light')}catch(e){try{document.documentElement.setAttribute('data-theme','light')}catch(e2){}}
+  try{uiSyncFromBiz();applyTheme(S.theme||localStorage.getItem('bh_theme')||'light')}catch(e){try{document.documentElement.setAttribute('data-theme','light')}catch(e2){}}
   const d=db();
   // Worker session (no owner session) → restricted worker UI only
   if(!d.session && currentWorker()){
@@ -5067,9 +5125,11 @@ function viewWorkerApp(){
         ${perms.invoices?`<button type="button" data-nav="invoices" class="px-5 py-3 rounded-xl border bg-white font-medium">Invoices & print receipts</button>`:''}
       </div>
     </div>`;
-  const sideNav=menuAll.map(([k,l])=>`<button type="button" data-nav="${k}" data-worker-nav="${k}" class="w-nav ${S.appView===k?'active':''}">${esc(l)}</button>`).join('');
+  const WPAL=['#0ea5e9','#10b981','#f59e0b','#8b5cf6','#ec4899','#14b8a6','#f97316','#6366f1','#ef4444','#84cc16'];
+  const sideNav=menuAll.map(([k,l],i)=>`<button type="button" data-nav="${k}" data-worker-nav="${k}" class="w-nav ${S.appView===k?'active':''}" style="--c:${WPAL[i%WPAL.length]}"><span class="w-dot"></span>${esc(l)}</button>`).join('');
+  const curI=Math.max(0,menuAll.findIndex(x=>x[0]===S.appView));const pageC=WPAL[curI%WPAL.length];
   const shopFocus=S.appView==='shop'?' shop-focus':'';
-  return `<div id="workerLayout" class="${shopFocus.trim()}">
+  return `<div id="workerLayout" class="${shopFocus.trim()}" style="--wc:${pageC}">
     <aside id="workerSidebar" class="${S.workerMenuOpen?'open':''}">
       <div style="padding:16px;border-bottom:1px solid rgba(255,255,255,.1)">
         <p style="font-weight:700;font-size:14px;margin:0">Worker menu</p>
@@ -5575,8 +5635,14 @@ function secDash(b,a){
   const debts=money(creditOrders.reduce((s,o)=>s+Number(o.total||0),0));
   const suppliers=(b.suppliers||[]);
   const supplierBal=money(suppliers.reduce((s,x)=>s+Number(x.balance||0),0));
-  const lowStock=(b.products||[]).filter(p=>p.active!==false&&(p.stock||0)>0&&(p.stock||0)<=(p.reorder||5)).slice(0,8);
-  const expiryAlerts=(b.products||[]).filter(p=>p.expiry&&String(p.expiry)<=addDays(today(),30)).slice(0,8);
+  const _act=(b.products||[]).filter(p=>p.active!==false);
+  const lowAll=_act.filter(p=>(p.stock||0)<=(p.reorder||5)).sort((x,y)=>(x.stock||0)-(y.stock||0));
+  const lowStock=lowAll.slice(0,8);
+  const _d30=addDays(today(),30);
+  const expAll=_act.filter(p=>p.expiry&&String(p.expiry)<=_d30).sort((x,y)=>String(x.expiry).localeCompare(String(y.expiry)));
+  const expiryAlerts=expAll.slice(0,8);
+  const daysTo=d=>Math.round((new Date(String(d)+'T00:00:00')-new Date(today()+'T00:00:00'))/86400000);
+  const alertLevel=lowAll.some(p=>(p.stock||0)<=0)||expAll.some(p=>daysTo(p.expiry)<=0)?'danger':(lowAll.length||expAll.length?'warn':'ok');
   const workers=b.workers||[];
   const workerPerf=workers.map(w=>{
     const wo=orders.filter(o=>o.servedBy&&(o.servedBy.id===w.id||o.servedBy.name===(w.firstName||w.name)));
@@ -5628,10 +5694,12 @@ function secDash(b,a){
         <div class="flex justify-between items-center mb-2"><h3 class="font-semibold">Recent invoices</h3><button type="button" data-nav="invoices" class="text-xs underline">All</button></div>
         ${recentInv.map(o=>`<button type="button" data-open-inv="${o.id}" class="w-full text-left text-sm border-b py-2 flex justify-between hover:bg-slate-50"><span>${esc(o.number)} · ${esc(o.payMethod||'')}</span><span>${kes(o.total)}</span></button>`).join('')||'<p class="text-slate-400 text-sm">No invoices</p>'}
       </div>
-      <div class="rounded-2xl border p-4 bg-white">
-        <h3 class="font-semibold mb-2">Low stock & expiry</h3>
-        ${lowStock.length?lowStock.map(p=>`<p class="text-sm text-amber-800">⚠ ${esc(p.name)} · ${stockLabel(p,true)} left</p>`).join(''):'<p class="text-sm text-slate-400">No low stock</p>'}
-        ${expiryAlerts.length?'<hr class="my-2"/>'+expiryAlerts.map(p=>`<p class="text-sm text-red-700">📅 ${esc(p.name)} · exp ${esc(p.expiry)}</p>`).join(''):''}
+      <div class="rounded-2xl border p-4 ${alertLevel==='danger'?'bh-alert-danger':alertLevel==='warn'?'bh-alert-warn':'bg-white'}">
+        <h3 class="font-semibold mb-2 flex items-center gap-2">${alertLevel!=='ok'?'<span class="bh-dot '+(alertLevel==='danger'?'bh-dot-red':'bh-dot-amber')+'"></span>':''}Low stock & expiry${lowAll.length+expAll.length?' <span class="text-xs font-bold px-2 py-0.5 rounded-full text-white '+(alertLevel==='danger'?'bg-red-600':'bg-amber-600')+'">'+(lowAll.length+expAll.length)+'</span>':''}</h3>
+        ${lowStock.length?lowStock.map(p=>{const st=p.stock||0,rl=p.reorder||5,out=st<=0,crit=!out&&st<=rl/2;const pct=Math.max(0,Math.min(100,Math.round(st/Math.max(rl,1)*100)));return `<div class="mb-2 ${out?'bh-blink':''}"><p class="text-sm font-medium ${out||crit?'text-red-700':'text-amber-800'}">${out?'⛔':'⚠'} ${esc(p.name)} · ${out?'OUT OF STOCK':stockLabel(p,true)+' left'}</p><div class="h-1.5 rounded-full bg-slate-200 overflow-hidden"><div class="h-full ${out||crit?'bg-red-600':'bg-amber-500'}" style="width:${pct}%"></div></div></div>`}).join(''):'<p class="text-sm text-slate-400">No low stock</p>'}
+        ${lowAll.length>8?'<p class="text-xs text-slate-500">+'+(lowAll.length-8)+' more low-stock items</p>':''}
+        ${expiryAlerts.length?'<hr class="my-2"/>'+expiryAlerts.map(p=>{const n=daysTo(p.expiry);const gone=n<=0;return `<p class="text-sm ${gone||n<=7?'text-red-700 font-semibold':'text-amber-800'} ${gone?'bh-blink':''}">${gone?'⛔ EXPIRED':'📅'} ${esc(p.name)} · ${gone?'expired '+esc(p.expiry):'exp '+esc(p.expiry)+' ('+n+' day'+(n===1?'':'s')+')'}</p>`}).join(''):''}
+        ${expAll.length>8?'<p class="text-xs text-slate-500">+'+(expAll.length-8)+' more near expiry</p>':''}
       </div>
     </div>
     <div class="flex flex-wrap gap-2">
@@ -5837,7 +5905,9 @@ function secShop(b,a){
       <div><label class="block text-sm font-medium mb-1">Customer phone</label>
         <input id="mpesaPhone" class="w-full border rounded-xl px-3 py-2.5" placeholder="0712 345 678"/></div>
       <div><label class="block text-sm font-medium mb-1">Transaction / receipt code</label>
-        <input id="txCode" class="w-full border rounded-xl px-3 py-2.5" placeholder="M-Pesa code or receipt no."/></div>
+        <input id="txCode" class="w-full border rounded-xl px-3 py-2.5" placeholder="${S.payMethod==='M-Pesa'&&!isDarajaLiveConfigured((biz()||{}).payments||{})?'M-Pesa code (optional)':'M-Pesa code or receipt no.'}"/></div>
+      <div id="mpesaChBox" class="${S.payMethod==='M-Pesa'&&!isDarajaLiveConfigured((biz()||{}).payments||{})?'':'hidden'}"><label class="block text-sm font-medium mb-1">M-Pesa paid to</label>
+        <div class="flex gap-2"><label class="flex-1 border rounded-xl px-3 py-2 text-sm"><input type="radio" name="mpesaCh" value="Till" ${/paybill/i.test(String(((biz()||{}).payments||{}).transactionType||''))?'':'checked'} class="mr-1"/> Till number</label><label class="flex-1 border rounded-xl px-3 py-2 text-sm"><input type="radio" name="mpesaCh" value="Paybill" ${/paybill/i.test(String(((biz()||{}).payments||{}).transactionType||''))?'checked':''} class="mr-1"/> Paybill</label></div></div>
       <div id="cashCalc" class="${S.payMethod==='Cash'?'':'hidden'} mt-3 p-3 rounded-xl border bg-slate-50 space-y-2">
         <p class="text-sm font-semibold text-slate-700">Cash calculator</p>
         <div class="flex justify-between text-sm"><span>Total due</span><span class="font-bold" id="cashDue">${kes(cartTotal())}</span></div>
@@ -6471,10 +6541,10 @@ function secProducts(b,a){
   const cats=[...new Set((b.categories||[]).concat(list.map(p=>p.category).filter(Boolean)))];
   const prodRow=(p,ind)=>`<tr class="border-t align-top">
     <td class="px-2 py-2 ${ind?'pl-5':''}">${productThumb(p,40)}</td>
-    <td class="px-2 py-2"><input data-pname="${p.id}" value="${esc(p.name)}" class="w-full min-w-[120px] border rounded-lg px-2 py-1 text-sm"/></td>
+    <td class="px-2 py-2"><textarea data-pname="${p.id}" rows="2" class="pname-box w-full min-w-[230px] border rounded-lg px-2 py-1 text-sm leading-snug resize-none overflow-hidden" title="${esc(p.name)}">${esc(p.name)}</textarea></td>
     <td class="px-2 py-2"><input data-psku="${p.id}" value="${esc(p.sku||'')}" class="w-24 border rounded-lg px-2 py-1 text-xs" placeholder="SKU"/></td>
     <td class="px-2 py-2"><input data-pbarcode="${p.id}" data-scan-target="row" value="${esc(p.barcode||'')}" class="w-28 border rounded-lg px-2 py-1 text-xs" placeholder="Barcode"/>${p.barcode?`<div class="mt-1 overflow-x-auto">${barcodeSvg(p.barcode,{height:28})}</div>`:''}</td>
-    <td class="px-2 py-2"><input data-psub="${p.id}" value="${esc(p.sub||'')}" class="w-20 border rounded-lg px-2 py-1 text-sm" placeholder="Sub"/></td>
+    <td class="px-2 py-2"><input data-psub="${p.id}" value="${esc(p.sub||'')}" class="w-32 border rounded-lg px-2 py-1 text-sm" placeholder="Sub"/></td>
     <td class="px-2 py-2"><select data-punit="${p.id}" class="border rounded-lg px-1 py-1 text-xs max-w-[100px]">
       ${UNIT_OPTIONS.map(u=>`<option value="${u.id}" ${productPriceUnit(p)===u.id?'selected':''}>${esc(u.suffix)}</option>`).join('')}
     </select></td>
@@ -7779,6 +7849,20 @@ function secSettings(b,a){
       <button class="sm:col-span-2 py-2.5 rounded-xl text-white font-semibold" style="background:${a}">Save account details</button>
     </form>
   </div>
+  <div class="bg-white rounded-2xl border p-6" id="bizDetailsBox">
+    <h3 class="font-semibold mb-1">Business details</h3>
+    <p class="text-xs text-slate-500 mb-3">Shown on receipts, invoices, the shop header, your workers' screens and to the platform admin. Changes apply everywhere as soon as you save.</p>
+    <form id="bizDetailsForm" class="grid sm:grid-cols-2 gap-2 text-sm" autocomplete="off">
+      <label class="block sm:col-span-2"><span class="text-xs text-slate-500">Business name</span><input name="name" required value="${esc(b.name||'')}" class="border rounded-xl px-3 py-2 w-full"/></label>
+      <label class="block"><span class="text-xs text-slate-500">Business phone</span><input name="phone" value="${esc(b.phone||'')}" class="border rounded-xl px-3 py-2 w-full"/></label>
+      <label class="block"><span class="text-xs text-slate-500">Business email</span><input name="email" type="email" value="${esc(b.email||'')}" class="border rounded-xl px-3 py-2 w-full"/></label>
+      <label class="block"><span class="text-xs text-slate-500">Address / location</span><input name="address" value="${esc(b.address||'')}" class="border rounded-xl px-3 py-2 w-full"/></label>
+      <label class="block"><span class="text-xs text-slate-500">Town / city</span><input name="city" value="${esc(b.city||'')}" class="border rounded-xl px-3 py-2 w-full"/></label>
+      <label class="block"><span class="text-xs text-slate-500">KRA PIN (optional)</span><input name="kraPin" value="${esc(b.kraPin||'')}" class="border rounded-xl px-3 py-2 w-full"/></label>
+      <p id="bizDetailsMsg" class="sm:col-span-2 text-xs hidden"></p>
+      <button class="sm:col-span-2 py-2.5 rounded-xl text-white font-semibold" style="background:${a}">Save business details</button>
+    </form>
+  </div>
   <div class="bg-white rounded-2xl border p-6 flex gap-4 items-center">
     ${logoHtml(b.name,a,64)}
     <div><p class="font-semibold text-lg">${esc(b.name)}</p><p class="text-sm text-slate-500">Auto logo from name · used on invoices</p></div>
@@ -9081,6 +9165,20 @@ const requireWorkerSalePw=document.getElementById('requireWorkerSalePw');
   loadVer();
   const appChk=document.getElementById('appCheck');
   if(appChk)appChk.onclick=()=>{if(avNote)avNote.textContent='Checking...';loadVer()};
+  const bizDF=document.getElementById('bizDetailsForm');
+  if(bizDF)bizDF.onsubmit=e=>{
+    e.preventDefault();
+    const bb=biz();if(!bb)return;
+    const fd=new FormData(bizDF);const msg=document.getElementById('bizDetailsMsg');
+    const g=n=>String(fd.get(n)||'').trim();
+    if(!g('name')){msg.textContent='Enter the business name';msg.className='sm:col-span-2 text-xs text-red-600';return}
+    const before=[bb.name,bb.phone,bb.address,bb.city,bb.email,bb.kraPin].join('|');
+    bb.name=g('name');bb.phone=g('phone');bb.email=g('email');bb.address=g('address');bb.city=g('city');bb.kraPin=g('kraPin');
+    if([bb.name,bb.phone,bb.address,bb.city,bb.email,bb.kraPin].join('|')===before){msg.textContent='Nothing changed';msg.className='sm:col-span-2 text-xs text-slate-500';return}
+    saveBiz(bb);
+    try{pushAudit('business_details_updated',bb.name,{pub:'business details updated'})}catch(_){}
+    toast('Business details saved everywhere');render();
+  };
   const acctF=document.getElementById('acctForm');
   if(acctF)acctF.onsubmit=async e=>{
     e.preventDefault();
@@ -9103,6 +9201,7 @@ const requireWorkerSalePw=document.getElementById('requireWorkerSalePw');
         Object.assign(u,{name,phone,email});if(np)u.password=np;
       }
       const d=db();const i=d.users.findIndex(x=>x.id===u.id);if(i>=0)d.users[i]=Object.assign(d.users[i],u);save(d);
+      (d.businesses||[]).filter(x=>x.ownerId===u.id).forEach(x=>{x.ownerName=u.name;x.ownerEmail=u.email;x.ownerPhone=u.phone||'';saveBiz(x)});
       try{if(np&&window.PasswordCredential&&navigator.credentials)Promise.resolve(navigator.credentials.store(new PasswordCredential({id:email,password:np,name:name}))).catch(function(){})}catch(_){}
       acctF.newPassword.value='';acctF.currentPassword.value='';
       say('Account details saved'+(np?' (other devices were signed out)':''),true);toast('Account saved');
@@ -9825,11 +9924,18 @@ render();
     let receipt=(document.getElementById('txCode')||{}).value||'';
     const payMethod=S.payMethod||'Cash';
     if(S._stkCode){receipt=S._stkCode;S._stkCode=null;}
-    if(payMethod==='M-Pesa'){
+    let mpesaChannel='';
+    if(payMethod==='M-Pesa'&&!receipt&&(!isDarajaLiveConfigured(b.payments||{})||S._mpesaLoose)){
+      S._mpesaLoose=false;
+      /* Daraja not set up: the cashier only says Till or Paybill, the code is optional */
+      const chEl=document.querySelector('input[name="mpesaCh"]:checked');mpesaChannel=(chEl&&chEl.value)||S._mpesaChannel||'Till';
+      receipt='MPESA-'+String(b.orderN).padStart(4,'0');
+    }else if(payMethod==='M-Pesa'){
       const v=isValidMpesaCode(receipt);
       if(!v.ok){alert(v.error);return null}
       if(mpesaCodeAlreadyUsed(b,v.code)){alert('This M-Pesa code was already used on a previous sale.');return null}
       receipt=v.code;
+      if(!isDarajaLiveConfigured(b.payments||{})){const chEl=document.querySelector('input[name="mpesaCh"]:checked');mpesaChannel=(chEl&&chEl.value)||S._mpesaChannel||'';}
     }else if(!receipt){
       if(payMethod==='Cash')receipt='CASH-'+String(b.orderN).padStart(4,'0');
       else receipt=payMethod.toUpperCase().replace(/\s/g,'')+'-'+String(b.orderN).padStart(4,'0');
@@ -9838,7 +9944,7 @@ render();
       method:payMethod.toLowerCase(),payMethod,phone,receipt,fulfillment,deliveryAddress:fulfillment==='delivery'?delivAddr:'',source:'pos',discountAmt:discountAmt,discountPct:subtotal>0?Math.round(discountAmt/subtotal*10000)/100:0,subtotal:subtotal,cashTendered:payMethod==='Cash'?(S._cashTendered||total):null,cashChange:payMethod==='Cash'?(S._cashChange||0):null,servedBy:S._servedBy||null,at:new Date().toISOString(),shiftId:(function(){try{const sb=S._servedBy&&S._servedBy.id;const cw=isWorkerMode()?currentWorker():null;const s=currentShift(b,sb||(cw&&cw.worker&&cw.worker.id)||null)||currentShift(b);return s?s.id:''}catch(e){return ''}})(),branchId:(biz()&&biz().currentBranchId)||'main'};S._servedBy=null;S.cartDiscount=0;
     cotmStampOrder(order,{source:order.source||'pos'});
     try{order.lookupCode=receiptLookupCode(order,b);}catch(e){}
-    if(payMethod==='M-Pesa')rememberMpesaCode(b,receipt,order.id);
+    if(payMethod==='M-Pesa'){if(mpesaChannel||S._mpesaChannel)order.mpesaChannel=mpesaChannel||S._mpesaChannel;S._mpesaChannel=null;if(!/^MPESA-\d+$/.test(receipt))rememberMpesaCode(b,receipt,order.id)}
     if(!b.orders)b.orders=[];
     // local idempotency: never push the same envelope twice
     if(!b.orders.some(function(o){return o&&(o.id===order.id||(order.idempotencyKey&&o.idempotencyKey===order.idempotencyKey))}))b.orders.push(order);
@@ -9886,14 +9992,14 @@ render();
         const codeEl=document.getElementById('txCode');
         const typed=(codeEl&&codeEl.value)||'';
         if(!live){
-          const v=isValidMpesaCode(typed);
-          if(!v.ok){alert(v.error);return}
-          if(mpesaCodeAlreadyUsed(b,v.code)){alert('This M-Pesa code was already used on a previous sale.');return}
+          const v=typed.trim()?isValidMpesaCode(typed):{ok:true,code:''};
+          if(!v.ok){alert(v.error+' (or leave the code empty)');return}
+          if(v.code&&mpesaCodeAlreadyUsed(b,v.code)){alert('This M-Pesa code was already used on a previous sale.');return}
           S._stkCode=v.code;
           const o=checkoutSale();if(!o)return;
           autoPrintReceipt(o);
           openModal(`<div class="text-center py-4"><div class="text-4xl mb-2">✓</div><h3 class="text-xl font-bold">M-Pesa sale complete</h3>
-            <p class="text-sm text-slate-500 mt-2">${esc(o.number)}</p><p class="text-xs">Code: ${esc(v.code)}</p>
+            <p class="text-sm text-slate-500 mt-2">${esc(o.number)}</p><p class="text-xs">${v.code?'Code: '+esc(v.code):'Paid by M-Pesa'+(o.mpesaChannel?' ('+esc(o.mpesaChannel)+')':'')+' - no code entered'}</p>
             <p class="font-semibold mt-1">${kes(o.total)}</p>
             <button type="button" id="viewInv" class="mt-4 w-full py-2.5 rounded-xl border font-medium">View invoice</button>
             <button type="button" id="newSale" class="mt-2 w-full py-2.5 rounded-xl text-white font-semibold" style="background:${S.accent()}">New sale</button></div>`);
@@ -9905,17 +10011,17 @@ render();
         complete.disabled=true;complete.textContent='STK…';
         darajaStkPush({business:b,payments:paymentsForBusiness(b),phone:phone,amount:amount,accountRef:'POS',description:b.name||'Sale'}).then(result=>{
           complete.disabled=false;complete.textContent='Complete sale';
-          showStkModal({phone:phone,amount:amount,orderRef:'Sale',color:S.accent(),result:result,till:(b.payments&&(b.payments.till||b.payments.shortcode))||'',onDone:function(code){
-            const v=isValidMpesaCode(code);
+          showStkModal({phone:phone,amount:amount,orderRef:'Sale',color:S.accent(),result:result,till:(b.payments&&(b.payments.till||b.payments.shortcode))||'',optionalCode:true,transactionType:(b.payments&&b.payments.transactionType)||'',onDone:function(code,channel){
+            const v=code?isValidMpesaCode(code):{ok:true,code:''};
             if(!v.ok){alert(v.error);return}
-            if(mpesaCodeAlreadyUsed(biz(),v.code)){alert('This M-Pesa code was already used.');return}
-            S._stkCode=v.code;
+            if(v.code&&mpesaCodeAlreadyUsed(biz(),v.code)){alert('This M-Pesa code was already used.');return}
+            S._stkCode=v.code;if(!v.code){S._mpesaLoose=true;S._mpesaChannel=channel||'Till'}
             const o=checkoutSale();if(!o)return;
             const bb=biz();const ord=bb.orders.find(x=>x.id===o.id);
-            if(ord){ord.receipt=v.code;ord.status='PAID';ord.payMethod='M-Pesa';ord.method='mpesa';saveBiz(bb)}
+            if(ord){ord.receipt=v.code;ord.status='PAID';ord.payMethod='M-Pesa';ord.method='mpesa';if(channel)ord.mpesaChannel=channel;saveBiz(bb)}
             autoPrintReceipt(ord||o);
             openModal(`<div class="text-center py-4"><div class="text-4xl mb-2">✓</div><h3 class="text-xl font-bold">M-Pesa sale complete</h3>
-              <p class="text-sm text-slate-500 mt-2">${esc(o.number)}</p><p class="text-xs">Code: ${esc(v.code)}</p>
+              <p class="text-sm text-slate-500 mt-2">${esc(o.number)}</p><p class="text-xs">${v.code?'Code: '+esc(v.code):'Paid by M-Pesa'+(channel?' ('+esc(channel)+')':'')+' - no code entered'}</p>
               <p class="font-semibold mt-1">${kes(o.total)}</p>
               <button type="button" id="viewInv" class="mt-4 w-full py-2.5 rounded-xl border font-medium">View invoice</button>
               <button type="button" id="newSale" class="mt-2 w-full py-2.5 rounded-xl text-white font-semibold" style="background:${S.accent()}">New sale</button></div>`);
@@ -9976,6 +10082,10 @@ render();
     // If user is on shop on another tab of same SPA state, refresh
     if(S.appView==='shop'){ try{render()}catch(e){} }
   }
+  document.querySelectorAll('textarea[data-pname]').forEach(function(t){
+    const fit=function(){t.style.height='40px';t.style.height=Math.min(140,Math.max(40,t.scrollHeight+2))+'px';t.style.overflowY=t.scrollHeight>142?'auto':'hidden'};
+    fit();setTimeout(fit,50);setTimeout(fit,400);try{new ResizeObserver(fit).observe(t)}catch(e){}window.addEventListener('resize',fit);t.addEventListener('input',fit);t.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();t.blur()}});
+  });
   document.querySelectorAll('[data-price],[data-pname],[data-psku],[data-pbarcode],[data-psub],[data-pimage],[data-stock],[data-pcost],[data-pbatch],[data-pexpiry],[data-ppack],[data-ppacku]').forEach(inp=>{inp.onchange=()=>{saveProductFields();afterProductSave()}});
   const autoImgBtn=document.getElementById('autoImages');
   if(autoImgBtn)autoImgBtn.onclick=()=>{const b=biz();let n=0;(b.products||[]).forEach(p=>{p.image=autoImageFor(p.name,p.sourceCat,p.sub);n++});saveBiz(b);render();toast('Images set on '+n+' products')};
@@ -10787,15 +10897,15 @@ render();
   const themeToggle=document.getElementById('themeToggle');
   if(themeToggle)themeToggle.onclick=()=>{
     const next=(S.theme==='dark')?'light':'dark';
-    applyTheme(next);
+    applyTheme(next);uiSaveToBiz();
     toast(next==='dark'?'Dark mode':'Light mode');
     render();
   };
   const sbSelect=document.getElementById('sbSelect');
-  if(sbSelect)sbSelect.onchange=()=>{try{localStorage.setItem('bh_sb',sbSelect.value)}catch(e){}applySb();toast('Sidebar colour updated')};
+  if(sbSelect)sbSelect.onchange=()=>{try{localStorage.setItem('bh_sb',sbSelect.value)}catch(e){}applySb();uiSaveToBiz();toast('Sidebar colour updated on all devices')};
   const themeSelect=document.getElementById('themeSelect');
   if(themeSelect)themeSelect.onchange=()=>{
-    applyTheme(themeSelect.value||'light');
+    applyTheme(themeSelect.value||'light');uiSaveToBiz();
     toast('Theme: '+S.theme);
     render();
   };
@@ -11686,7 +11796,7 @@ function tpBuild(o,b,cols){
   sep();
   if(o.discountAmt)row('Discount','-'+money(o.discountAmt));
   raw(27,69,1);raw(29,33,0x01);row('TOTAL',String(money(o.total)));raw(29,33,0);raw(27,69,0);
-  ln('Paid: '+(o.payMethod||o.method||'-'));
+  ln('Paid: '+(o.payMethod||o.method||'-')+(o.mpesaChannel?' ('+o.mpesaChannel+')':''));
   if(o.receipt)ln('Ref: '+o.receipt);
   if(o.cashTendered)row('Cash',String(money(o.cashTendered)));
   if(o.cashTendered)row('Change',String(money(o.cashChange||0)));
@@ -11786,7 +11896,7 @@ function tpReceiptHtml(o,b){
    +dot
    /* 3. totals and other receipt details */
    +disc+kv('TOTAL',money2(o.total),'tot')
-   +kv('Paid by',esc(o.payMethod||o.method||'—'))
+   +kv('Paid by',esc((o.payMethod||o.method||'—')+(o.mpesaChannel?' ('+o.mpesaChannel+')':'')))
    +(o.receipt?kv('Ref',esc(o.receipt)):'')
    +(o.cashTendered?kv('Cash received',money2(o.cashTendered))+kv('Change',money2(o.cashChange||0)):'')
    +(o.servedBy?kv('Served by',esc(o.servedBy.name)):'')
