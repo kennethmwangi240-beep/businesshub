@@ -4,6 +4,15 @@ async function f(m,p,body,tok,hdr={}){const r=await fetch(B+p,{method:m,headers:
 (async()=>{
 let r=await f('POST','/api/login',{email:(process.env.ADMIN_EMAIL||'admin@test.com'),password:(process.env.ADMIN_PASSWORD||'Adminpass123'),adminOnly:true});ok('admin login',r.s===200&&r.j.isAdmin,r);const A=r.j.token;
 r=await f('POST','/api/login',{email:(process.env.ADMIN_EMAIL||'admin@test.com'),password:'bad'});ok('bad login 401',r.s===401);
+{ // version stamp: /api/version and the page served at / must agree, and no placeholders may leak out
+  const v=(await f('GET','/api/version')).j;
+  ok('version: /api/version has version + build',typeof v.version==='string'&&/^[0-9a-f]{6,}$/.test(v.build||''),v);
+  const html=await (await fetch(B+'/',{headers:{'Accept-Encoding':'identity'}})).text();
+  ok('version: page is stamped with the same version+build',html.includes("window.BH_APP={version:'"+v.version+"',build:'"+v.build+"'}"));
+  ok('version: no placeholder left in the served page',!html.includes('__BH_VERSION__')&&!html.includes('__BH_BUILD__'));
+  const gz=await fetch(B+'/index.html');ok('version: gzip/plain pages are identical in length class',(await gz.text()).length===html.length);
+  const sw=await (await fetch(B+'/sw.js')).text();ok('version: service worker cache is named after the build',sw.includes("'bh-offline-"+v.build+"'"));
+}
 r=await f('POST','/api/admin/register',{});ok('admin signup disabled',r.s===403);
 r=await f('POST','/api/register',{email:'bad',password:'x'});ok('register validation',r.s===400);
 r=await f('POST','/api/register',{email:'Own1@test.com',password:'password1',name:'Own One',phone:'0700'});ok('register',r.s===201,r);const T=r.j.token,U=r.j.user.id;

@@ -1,3 +1,13 @@
+## v2.6.0
+- Barcodes are now compact **and real Code 128** (digit pairs are packed, so a 6-digit product code is about 30% shorter). The old custom pattern could not be read by normal scanners; the printed code text and every stored barcode value are unchanged, only the drawing is new. Shelf price tags are smaller (38 x 21 mm) and the product table barcodes are slimmer.
+- Version + Update badge at the bottom-right of the Dashboard (owner, worker and admin). It turns amber with "Update now" when the server has a newer version. Update now: saves your data, downloads the new version, replaces the offline copy, restarts, and confirms "Updated to vX". If the device is offline nothing is changed. Settings > Update app now uses the same flow.
+- The server stamps the real version and build into the page, so the app knows exactly which version it is running.
+
+## v2.5.2
+- Settings: "My account" section removed (Business details covers it).
+- Sidebar/theme: every device now uses the business setting; until one is chosen the default (Ocean sidebar, light theme) is the same everywhere.
+- Dashboard Low stock & expiry: "See all" buttons open Stock filtered to low-stock / near-expiry items; Stock cards are clickable filters.
+
 ## v2.5.1
 - Theme and sidebar colour are now saved on the business, so laptop and desktop (and every device) look the same. Change them once in Settings.
 - Products table: long names wrap in a full-width box (no more hidden text); subcategory column wider.

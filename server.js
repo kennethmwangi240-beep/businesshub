@@ -2612,8 +2612,27 @@ function swVersion(dir) {
     return ver;
   } catch (e) { return 'static'; }
 }
+/* index.html carries its own version/build (window.BH_APP) so the app can tell when the server has a newer one */
+let _htmlCache = { ver: '', raw: null, gz: null };
+function indexHtmlBody() {
+  const ver = swVersion(PUBLIC);
+  if (_htmlCache.ver !== ver || !_htmlCache.raw) {
+    const text = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8').split('__BH_VERSION__').join(APP_VERSION).split('__BH_BUILD__').join(ver);
+    const raw = Buffer.from(text, 'utf8');
+    _htmlCache = { ver, raw, gz: zlib.gzipSync(raw) };
+  }
+  return _htmlCache;
+}
 function sendFile(req, res, file) {
   const ext = path.extname(file).toLowerCase();
+  if (file === path.join(PUBLIC, 'index.html')) {
+    const h = indexHtmlBody();
+    const gz = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+    const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Length': (gz ? h.gz : h.raw).length };
+    if (gz) { headers['Content-Encoding'] = 'gzip'; headers['Vary'] = 'Accept-Encoding'; }
+    res.writeHead(200, headers);
+    return res.end(gz ? h.gz : h.raw);
+  }
   if (path.basename(file) === 'sw.js') {
     let body = fs.readFileSync(file, 'utf8').replace(/const CACHE = '[^']*';/, "const CACHE = 'bh-offline-" + swVersion(path.dirname(file)) + "';");
     const buf = Buffer.from(body, 'utf8');
