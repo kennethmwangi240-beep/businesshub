@@ -1,3 +1,13 @@
+## v2.7.1
+- Reports: new "Print stock report" button - every item with stock left and price, LOW STOCK flagged at 3 or fewer remaining (OUT OF STOCK at 0), counts and stock value on top. Works for owner and worker report pages.
+
+## v2.7.0
+- Sidebar and pages: every owner menu item now has its own colour (dot/icon, hover, active highlight) and the page header, background and card tops take that menu's colour, like the worker pages. Works in light and dark.
+- Login: a "Welcome back, <name>" banner (with good morning/afternoon/evening) after owner, worker and admin login.
+- Cart: items priced per kg / L / m / g / ml now add and step by a practical amount (0.5 kg, 0.5 L, 50 g ...) instead of 0.001, which made lines like Starter unga 0.5kg total KES 0.10 and look unsellable. Typing any quantity (e.g. 0.5) still works; the quantity box no longer re-draws twice.
+- Products: editing any field no longer wipes a measured pack size (0.5 kg, 1 kg, 250 g) back to "pc" - this silently broke sell-in-parts after the first edit.
+- Products lag: saving a field now stamps only the products that really changed (it used to stamp every product, so each edit re-pushed the whole catalogue and could overwrite stock changed on another device); product-name boxes no longer add a new resize listener + observer on every redraw (this slowly froze the page); lookups are O(1).
+
 ## v2.6.0
 - Barcodes are now compact **and real Code 128** (digit pairs are packed, so a 6-digit product code is about 30% shorter). The old custom pattern could not be read by normal scanners; the printed code text and every stored barcode value are unchanged, only the drawing is new. Shelf price tags are smaller (38 x 21 mm) and the product table barcodes are slimmer.
 - Version + Update badge at the bottom-right of the Dashboard (owner, worker and admin). It turns amber with "Update now" when the server has a newer version. Update now: saves your data, downloads the new version, replaces the offline copy, restarts, and confirms "Updated to vX". If the device is offline nothing is changed. Settings > Update app now uses the same flow.
