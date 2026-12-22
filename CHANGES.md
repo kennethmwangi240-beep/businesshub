@@ -1,3 +1,19 @@
+## v2.8.2
+- Login speed: client login now opens the dashboard immediately from the data already on the device and refreshes in the background (it used to wait for a full download of every business first, and then sync twice). Only a brand-new device still waits for its first download.
+- Admin login: the screen opens at once and fills in as data arrives; the six server requests it needed one after another now run at the same time.
+- The Login buttons show "Signing in..." and are disabled straight away, so there is no dead pause and no double taps.
+
+## v2.8.1
+- Offline stock fix (needs server.js redeployed too): restocks, purchases, stock counts, manual edits and refunds/cancellations made offline are now sent as small stock adjustments with unique ids. The server applies each exactly once (retries or several devices can no longer double count or drop them). Previously the server ignored all stock except sales, so offline stock edits never reached other devices and the app kept showing a stale number.
+- After every sync a device rebuilds its stock as: server stock - sales not yet uploaded + adjustments not yet uploaded, instead of "newest edit wins". Sales made on another device meanwhile are no longer wiped out.
+- Orders made while a sync was in flight are no longer dropped from the device.
+
+## v2.8.0
+- Update: the update screen now shows a Download percentage bar while the new version downloads, then a long Install bar that fills as it installs, before restarting.
+- Cart: switching an item from whole to kg / L / m starts at 0.5 (lowest sale 0.5 kg or 0.5 L); typing less rounds up to 0.5 when enough stock is left.
+- Welcome back: greeting (morning / afternoon / evening) now follows Kenya time (business timezone), not the device clock, so a worker tablet with a wrong clock no longer says morning all day.
+- Products: removed Cost, Batch and Expiry columns; compact layout that fits the screen without sideways scrolling; per-item Scan button beside Barcode (camera, or use the USB scanner) to replace a system-generated barcode with the real one; same Scan button in the add-products rows.
+
 ## v2.7.1
 - Reports: new "Print stock report" button - every item with stock left and price, LOW STOCK flagged at 3 or fewer remaining (OUT OF STOCK at 0), counts and stock value on top. Works for owner and worker report pages.
 

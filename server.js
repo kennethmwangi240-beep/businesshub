@@ -1434,6 +1434,29 @@ async function handleApi(req, res, pathname) {
                 });
               }
               nb.products = applyNewOrderStock(base, newOrders, stockConflicts, nowIso);
+              // Manual stock changes (restock, purchases, counts, refunds) arrive as small signed adjustments with unique ids.
+              // Each id is applied exactly once, in any order, from any device - so retries and offline batches never double count or get lost.
+              {
+                const seen = new Set(Array.isArray(b.stockAdjSeen) ? b.stockAdjSeen : []);
+                const pById = new Map(nb.products.map((p) => [p.id, p]));
+                const oldKeys = beforeKeys;
+                const newByKey = new Map(newOrders.map((o) => [cotmOrderKey(o), o]));
+                (Array.isArray(body.stockAdj) ? body.stockAdj : []).forEach((a) => {
+                  if (!a || !a.id || seen.has(a.id)) return;
+                  const p = pById.get(a.pid);
+                  const d = Number(a.d);
+                  if (!p || !isFinite(d) || d === 0) return;
+                  // restore for an order the server never deducted (new + already cancelled) would inflate stock
+                  if (a.cx) {
+                    const no = newByKey.get('id:' + String(a.cx));
+                    if (no && String(no.status || '').toUpperCase() === 'CANCELLED' && !oldKeys.has('id:' + String(a.cx))) { seen.add(a.id); return; }
+                  }
+                  p.stock = Math.max(0, Math.round(((Number(p.stock) || 0) + d) * 1000000) / 1000000);
+                  seen.add(a.id);
+                });
+                nb.stockAdjSeen = Array.from(seen).slice(-6000);
+                delete nb.stockAdj;
+              }
             }
             const allConflicts = mergeCotmConflicts(b.cotmConflicts, [...(merged.conflicts || []), ...stockConflicts]);
             nb.cotmConflicts = allConflicts;
