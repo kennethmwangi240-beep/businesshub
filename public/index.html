@@ -1008,6 +1008,15 @@ body.has-bhver #toast{bottom:58px}
 #bhUpd .card{width:100%;max-width:380px;border-radius:18px;background:#fff;color:#0f172a;padding:26px 24px;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.4)}
 #bhUpd .spin{width:34px;height:34px;margin:0 auto 14px;border-radius:50%;border:4px solid #ccfbf1;border-top-color:#0d9488;animation:bhSpin .8s linear infinite}
 #bhUpd.err .spin{display:none}
+#bhUpd .card{max-width:430px}
+#bhUpd .prog{display:none;margin-top:16px;text-align:left}#bhUpd.show.has-prog .prog{display:block}#bhUpd.err .prog{display:none}
+#bhUpd .prog .row{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;font-weight:700;color:#334155;margin:10px 0 5px}
+#bhUpd .prog .row b{font-size:16px;color:#0f172a;font-variant-numeric:tabular-nums}
+#bhUpd .prog .track{height:16px;border-radius:99px;background:#e2e8f0;overflow:hidden;box-shadow:inset 0 1px 3px rgba(0,0,0,.15)}
+#bhUpd .prog .track i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#0d9488,#22c55e);transition:width .3s ease;background-size:28px 28px;background-image:linear-gradient(45deg,rgba(255,255,255,.28) 25%,transparent 25%,transparent 50%,rgba(255,255,255,.28) 50%,rgba(255,255,255,.28) 75%,transparent 75%);animation:bhStripe 1s linear infinite}
+#bhUpd .prog .track.inst i{background-color:#f59e0b}
+#bhUpd .prog .track.done i{animation:none}
+@keyframes bhStripe{to{background-position:28px 0}}
 #bhUpd h3{margin:0 0 6px;font-size:16px}#bhUpd p{margin:0;font-size:13px;color:#475569;line-height:1.45}
 #bhUpd button{margin-top:16px;border:0;border-radius:10px;padding:9px 18px;background:#0f172a;color:#fff;font-weight:600;cursor:pointer;display:none}
 #bhUpd.err button{display:inline-block}
@@ -2194,6 +2203,9 @@ async function syncPull(){
     d.session = me.user.id;
     if(me.plans) d.plans = me.plans;
     if(me.isAdmin){
+      // everything the admin screen needs is requested at once (was one request after another)
+      const pFull=api('/api/businesses'),pAl=api('/api/admin/alerts'),pSt=api('/api/admin/platform-stats'),pTk=api('/api/support/tickets'),pNn=api('/api/notifications');
+      [pFull,pAl,pSt,pTk,pNn].forEach(function(x){x.catch(function(){})});
       const ov = await api('/api/admin/overview');
       // Replace non-admin users with server list (deleted clients disappear)
       const adminUsers = d.users.filter(u=>u.role==='admin'||u.email===(d.adminEmail||'admin@businesshub.ke')||u.id===me.user.id);
@@ -2213,7 +2225,7 @@ async function syncPull(){
       // Businesses: full records preferred; merge overview client contact onto each
       let fullBiz = [];
       try{
-        const full = await api('/api/businesses');
+        const full = await pFull;
         fullBiz = full.businesses || [];
       }catch(e){ console.warn('admin businesses fetch', e); }
       const ovBizById = {};
@@ -2248,19 +2260,19 @@ async function syncPull(){
       if(ov.plans) d.plans = ov.plans;
       d._adminTotals = ov.totals || null;
       try{
-        const al=await api('/api/admin/alerts');
+        const al=await pAl;
         d.adminAlerts=al.alerts||[];
       }catch(e){d.adminAlerts=d.adminAlerts||[]}
       try{
-        const st=await api('/api/admin/platform-stats');
+        const st=await pSt;
         d.platformStats=st;
         if(st.plans)d.plans=mergePlans(st.plans);
       }catch(e){}
       try{
-        const tk=await api('/api/support/tickets');
+        const tk=await pTk;
         d.supportTickets=tk.tickets||[];
         try{
-          const nn=await api('/api/notifications');
+          const nn=await pNn;
           if(nn&&nn.notifications){d.notifications=nn.notifications;save(d);mergeNotifications(nn.notifications)}
         }catch(e2){mergeNotifications([])}
       }catch(e){d.supportTickets=d.supportTickets||[]}
@@ -2281,16 +2293,22 @@ async function syncPull(){
           const rIds=new Set((rb.auditLogs||[]).map(function(e){return e&&e.id}));
           auditExtra=(lb.auditLogs||[]).some(function(e){return e&&!rIds.has(e.id)});
           const am=auditMerge(lb.auditLogs,rb.auditLogs);lb.auditLogs=am;rb.auditLogs=am; }
+        const rs=lb?rebaseStock(lb,rb):null;
         if(lb && lb.updatedAt && rb.updatedAt && lb.updatedAt > rb.updatedAt){
-          // local newer — keep local and push
+          // local newer — keep local and push (stock rebuilt from the server figure)
+          lb.products=rs.products;lb.stockAdj=rs.pending;lb.stockAdjSeen=rb.stockAdjSeen;
           syncPushBiz(lb);
           return lb;
         }
         if(lb && lb.updatedAt && !rb.updatedAt){
+          lb.products=rs.products;lb.stockAdj=rs.pending;
           syncPushBiz(lb);
           return lb;
         }
-        if(auditExtra)syncPushBiz(rb);
+        if(rs){ rb.products=rs.products;rb.stockAdj=rs.pending;
+          if(rs.unsyncedOrders.length){rb.orders=(rb.orders||[]).concat(rs.unsyncedOrders)}
+          if(auditExtra||rs.pending.length||rs.unsyncedOrders.length)syncPushBiz(rb);
+        }else if(auditExtra)syncPushBiz(rb);
         return rb;
       });
       // local-only businesses not on server yet
@@ -2378,6 +2396,53 @@ async function fullServerSync(opts){
   }
 }
 
+/* ===== Stock adjustments ledger (offline-safe stock) =====
+   Sales reach the server as orders (it deducts them once). Every OTHER stock change - restock, purchase, count, manual edit, refund -
+   is recorded here as a signed adjustment with a unique id; the server applies each id exactly once. After every sync the device
+   rebuilds its stock = server stock - sales not yet uploaded + adjustments not yet uploaded. */
+function stockAdjAdd(b,pid,delta,cx){
+  delta=Math.round((Number(delta)||0)*1e6)/1e6;
+  if(!b||!pid||Math.abs(delta)<1e-9)return;
+  if(!Array.isArray(b.stockAdj))b.stockAdj=[];
+  const a={id:'sa'+Date.now().toString(36)+Math.random().toString(36).slice(2,9),pid:pid,d:delta,at:new Date().toISOString()};
+  if(cx)a.cx=cx;
+  b.stockAdj.push(a);
+  if(b.stockAdj.length>4000)b.stockAdj=b.stockAdj.slice(-4000);
+}
+function stockSet(b,p,v,cx){const old=Number(p.stock)||0;p.stock=v;stockAdjAdd(b,p.id,(Number(v)||0)-old,cx)}
+function bhOrderKeyC(o){return !o?null:(o.idempotencyKey?'ik:'+o.idempotencyKey:(o.id?'id:'+o.id:(o.offlineId?'oid:'+o.offlineId:null)))}
+/** local business lb + server copy rb -> products with the right stock, adjustments still to upload, and sales still to upload */
+function rebaseStock(lb,rb){
+  const seenAdj=new Set(rb.stockAdjSeen||[]);
+  const srvKeys=new Set((rb.orders||[]).map(bhOrderKeyC).filter(Boolean));
+  const srvIds=new Set((rb.orders||[]).map(function(o){return o&&o.id}).filter(Boolean));
+  const localOrders=lb.orders||[];
+  const unsyncedOrders=localOrders.filter(function(o){const k=bhOrderKeyC(o);return k&&!srvKeys.has(k)});
+  const unsyncedIds=new Set(unsyncedOrders.map(function(o){return o.id}));
+  const lById={};(lb.products||[]).forEach(function(p){if(p&&p.id)lById[p.id]=p});
+  const delta={};
+  unsyncedOrders.forEach(function(o){
+    if(String(o.status||'').toUpperCase()==='CANCELLED')return;
+    (o.items||[]).forEach(function(it){
+      const lp=lById[it.product_id];if(!lp)return;
+      let used=Number(it.stockUsed)>0?Number(it.stockUsed):0;
+      if(!used){try{used=stockNeeded(lp,it.unit||productPriceUnit(lp),Number(it.qty)||0)}catch(e){used=Number(it.qty)||0}}
+      delta[it.product_id]=(delta[it.product_id]||0)-used;
+    });
+  });
+  const pending=(lb.stockAdj||[]).filter(function(a){return a&&a.id&&!seenAdj.has(a.id)});
+  pending.forEach(function(a){
+    if(a.cx&&unsyncedIds.has(a.cx)&&!srvIds.has(a.cx)){const o=localOrders.find(function(x){return x.id===a.cx});if(o&&String(o.status||'').toUpperCase()==='CANCELLED')return}
+    delta[a.pid]=(delta[a.pid]||0)+a.d;
+  });
+  const merged=mergeProductLists(lb.products||[],rb.products||[]);
+  const rById={};(rb.products||[]).forEach(function(p){if(p&&p.id)rById[p.id]=p});
+  merged.forEach(function(p){
+    const r=rById[p.id];
+    if(r)p.stock=Math.max(0,Math.round(((Number(r.stock)||0)+(delta[p.id]||0))*1e6)/1e6);
+  });
+  return {products:merged,pending:pending,unsyncedOrders:unsyncedOrders};
+}
 let _pushQueue = Promise.resolve();
 let _pushPending = {};
 async function syncPushBiz(b){
@@ -2402,9 +2467,9 @@ async function syncPushBiz(b){
           const idx=(d.businesses||[]).findIndex(x=>x.id===res.business.id);
           if(idx>=0){
             const keepCart=d.businesses[idx].cart;
-            const localProds=d.businesses[idx].products;
-            const mergedProds=mergeProductLists(localProds, res.business.products);
-            d.businesses[idx]=Object.assign({}, d.businesses[idx], res.business, {cart:keepCart, products:mergedProds});
+            const rs=rebaseStock(d.businesses[idx], res.business);
+            d.businesses[idx]=Object.assign({}, d.businesses[idx], res.business, {cart:keepCart, products:rs.products, stockAdj:rs.pending, stockAdjSeen:res.business.stockAdjSeen,
+              orders:(res.business.orders||[]).concat(rs.unsyncedOrders)});
             save(d);
             clearBizDirty(res.business.id);
             const open=((res.business.cotmConflicts)||[]).filter(c=>c&&c.status==='open');
@@ -2843,7 +2908,9 @@ function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').
 function welcomeBack(name,role){
   try{
     const first=String(name||'').trim().split(/\s+/)[0];
-    const h=new Date().getHours();const g=h<12?'Good morning':(h<17?'Good afternoon':'Good evening');
+    let h=new Date().getHours();
+    try{const tz=(typeof biz==='function'&&biz()&&biz().timezone)||'Africa/Nairobi';const hh=new Intl.DateTimeFormat('en-GB',{hour:'numeric',hour12:false,timeZone:tz}).formatToParts(new Date()).find(function(x){return x.type==='hour'});if(hh)h=Number(hh.value)%24}catch(e){}
+    const g=h<12?'Good morning':(h<17?'Good afternoon':'Good evening');
     let el=document.getElementById('bhWelcome');
     if(!el){
       el=document.createElement('div');el.id='bhWelcome';
@@ -2856,6 +2923,16 @@ function welcomeBack(name,role){
     clearTimeout(el._x);
     el._x=setTimeout(function(){el.style.transform='translate(-50%,-140%)';el.style.opacity='0'},4200);
   }catch(e){try{toast('Welcome back!')}catch(e2){}}
+}
+/** disable the submit button + show progress text right away; restored when an error is shown (or the screen re-renders) */
+function bhBusyBtn(form,text){
+  try{
+    const btn=form.querySelector('button[type=submit],button:not([type])');if(!btn||btn.dataset.busy)return;
+    btn.dataset.busy='1';btn.dataset.txt=btn.textContent;btn.textContent=text;btn.disabled=true;btn.style.opacity='.75';
+    setTimeout(function(){if(document.body.contains(btn)&&btn.dataset.busy){btn.disabled=false;btn.style.opacity='';btn.textContent=btn.dataset.txt;delete btn.dataset.busy}},20000);
+    const un=function(){if(btn.dataset.busy){btn.disabled=false;btn.style.opacity='';btn.textContent=btn.dataset.txt;delete btn.dataset.busy}};
+    form._bhUnbusy=un;
+  }catch(e){}
 }
 function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),2800)}
 /* Kenya time for everything people read (EAT, UTC+3). Stored timestamps are UTC instants; they are always SHOWN in Nairobi time,
@@ -2974,6 +3051,7 @@ function tryOfflineOwnerLogin(email,password,netErr){
   const showErr=function(msg){
     const el=document.getElementById('loginErr');
     if(el){el.textContent=msg;el.classList.remove('hidden')}
+    try{const f=document.getElementById('loginForm');if(f&&f._bhUnbusy)f._bhUnbusy()}catch(e){}
   };
   const d=db();
   const em=String(email||'').toLowerCase().trim();
@@ -6637,29 +6715,20 @@ function secProducts(b,a){
   if(q)list=list.filter(p=>((p.name||'')+(p.sku||'')+(p.barcode||'')+(p.sub||'')+(p.category||'')).toLowerCase().includes(q));
   const cats=[...new Set((b.categories||[]).concat(list.map(p=>p.category).filter(Boolean)))];
   const prodRow=(p,ind)=>`<tr class="border-t align-top">
-    <td class="px-2 py-2 ${ind?'pl-5':''}">${productThumb(p,40)}</td>
-    <td class="px-2 py-2"><textarea data-pname="${p.id}" rows="2" class="pname-box w-full min-w-[230px] border rounded-lg px-2 py-1 text-sm leading-snug resize-none overflow-hidden" title="${esc(p.name)}">${esc(p.name)}</textarea></td>
-    <td class="px-2 py-2"><input data-psku="${p.id}" value="${esc(p.sku||'')}" class="w-24 border rounded-lg px-2 py-1 text-xs" placeholder="SKU"/></td>
-    <td class="px-2 py-2"><input data-pbarcode="${p.id}" data-scan-target="row" value="${esc(p.barcode||'')}" class="w-28 border rounded-lg px-2 py-1 text-xs" placeholder="Barcode"/>${p.barcode?`<div class="mt-1 overflow-x-auto">${barcodeSvg(p.barcode,{height:20,unit:1,noText:true})}</div>`:''}</td>
-    <td class="px-2 py-2"><input data-psub="${p.id}" value="${esc(p.sub||'')}" class="w-32 border rounded-lg px-2 py-1 text-sm" placeholder="Sub"/></td>
-    <td class="px-2 py-2"><select data-punit="${p.id}" class="border rounded-lg px-1 py-1 text-xs max-w-[100px]">
-      ${UNIT_OPTIONS.map(u=>`<option value="${u.id}" ${productPriceUnit(p)===u.id?'selected':''}>${esc(u.suffix)}</option>`).join('')}
-    </select></td>
-    <td class="px-2 py-2"><input type="number" data-ppack="${p.id}" value="${p.packQty!=null?p.packQty:1}" step="0.01" class="w-16 border rounded-lg px-1 py-1 text-xs" title="Pack size"/><select data-ppacku="${p.id}" class="border rounded-lg px-1 py-1 text-xs max-w-[70px]">
-      ${UNIT_OPTIONS.map(u=>`<option value="${u.id}" ${productPackUnit(p)===u.id?'selected':''}>${esc(u.suffix)}</option>`).join('')}
-    </select></td>
-    <td class="px-2 py-2 whitespace-nowrap"><input type="number" data-psubq="${p.id}" value="${p.subQty>0?p.subQty:''}" step="1" min="0" class="w-14 border rounded-lg px-1 py-1 text-xs" placeholder="per pkt" title="Units in ONE packet inside the box (e.g. 10 tablets). Leave empty if the box has no packets."/><input type="number" data-pprsub="${p.id}" value="${p.priceSub>0?p.priceSub:''}" step="any" min="0" class="w-16 border rounded-lg px-1 py-1 text-xs mt-1 block" placeholder="KES/pkt" title="Optional price of one packet"/><input type="number" data-pprcon="${p.id}" value="${p.priceContent>0?p.priceContent:''}" step="any" min="0" class="w-16 border rounded-lg px-1 py-1 text-xs mt-1 block" placeholder="KES/tab" title="Optional price of one tablet / piece inside the box"/></td>
-    <td class="px-2 py-2"><input type="number" data-price="${p.id}" step="any" min="0" value="${p.price}" class="w-20 border rounded-lg px-2 py-1 text-sm" title="Unit price"/></td>
-    <td class="px-2 py-2"><input type="number" data-pcost="${p.id}" value="${p.cost!=null?p.cost:''}" class="w-20 border rounded-lg px-2 py-1 text-sm" placeholder="Cost"/></td>
-    <td class="px-2 py-2"><div class="text-sm mb-1">${stockLabelHtml(p)}</div><input type="number" data-stock="${p.id}" step="any" min="0" value="${fmtStock(p.stock)}" class="w-20 border rounded-lg px-2 py-1 text-xs text-slate-600" title="Packs (e.g. 1.23 = 1 full + 0.23 pack)"/></td>
-    <td class="px-2 py-2"><input data-pbatch="${p.id}" value="${esc(p.batch||'')}" class="w-20 border rounded-lg px-2 py-1 text-xs"/></td>
-    <td class="px-2 py-2"><input type="date" data-pexpiry="${p.id}" value="${esc(p.expiry||'')}" class="border rounded-lg px-1 py-1 text-xs"/></td>
-    <td class="px-2 py-2"><button type="button" data-del-prod="${p.id}" class="text-xs text-red-600">×</button></td>
+    <td class="px-1 py-1 ${ind?'pl-4':''}">${productThumb(p,32)}</td>
+    <td class="px-1 py-1"><textarea data-pname="${p.id}" rows="2" class="pname-box w-full min-w-[140px] border rounded-lg px-2 py-1 text-xs leading-snug resize-none overflow-hidden" title="${esc(p.name)}">${esc(p.name)}</textarea></td>
+    <td class="px-1 py-1"><input data-psku="${p.id}" value="${esc(p.sku||'')}" class="w-24 border rounded-lg px-1.5 py-1 text-xs block" placeholder="SKU"/><input data-psub="${p.id}" value="${esc(p.sub||'')}" class="w-24 border rounded-lg px-1.5 py-1 text-xs block mt-1" placeholder="Group"/></td>
+    <td class="px-1 py-1"><div class="flex gap-1"><input data-pbarcode="${p.id}" data-scan-target="row" value="${esc(p.barcode||'')}" class="w-24 border rounded-lg px-1.5 py-1 text-xs" placeholder="Barcode"/><button type="button" data-pscan="${p.id}" class="px-1.5 rounded-lg border-2 border-teal-600 bg-teal-50 text-xs font-semibold" title="Scan this item's real barcode (camera, or use your scanner) instead of the system-generated one">📷</button></div></td>
+    <td class="px-1 py-1"><div class="flex flex-wrap gap-1 w-[150px]"><select data-punit="${p.id}" class="border rounded-lg px-1 py-1 text-xs w-[62px]" title="Whole item unit (what you stock and price)">${UNIT_OPTIONS.map(u=>`<option value="${u.id}" ${productPriceUnit(p)===u.id?'selected':''}>${esc(u.suffix)}</option>`).join('')}</select><input type="number" data-ppack="${p.id}" value="${p.packQty!=null?p.packQty:1}" step="0.01" class="w-[54px] border rounded-lg px-1 py-1 text-xs" title="Pack size: what ONE whole item contains"/><select data-ppacku="${p.id}" class="border rounded-lg px-1 py-1 text-xs w-[62px]" title="Pack unit">${UNIT_OPTIONS.map(u=>`<option value="${u.id}" ${productPackUnit(p)===u.id?'selected':''}>${esc(u.suffix)}</option>`).join('')}</select></div></td>
+    <td class="px-1 py-1 whitespace-nowrap"><input type="number" data-psubq="${p.id}" value="${p.subQty>0?p.subQty:''}" step="1" min="0" class="w-16 border rounded-lg px-1 py-1 text-xs" placeholder="per pkt" title="Units in ONE packet inside the box (e.g. 10 tablets). Leave empty if the box has no packets."/><input type="number" data-pprsub="${p.id}" value="${p.priceSub>0?p.priceSub:''}" step="any" min="0" class="w-16 border rounded-lg px-1 py-1 text-xs mt-1 block" placeholder="Price/pkt" title="Optional price of one packet"/><input type="number" data-pprcon="${p.id}" value="${p.priceContent>0?p.priceContent:''}" step="any" min="0" class="w-16 border rounded-lg px-1 py-1 text-xs mt-1 block" placeholder="Price/tab" title="Optional price of one tablet / piece inside the box"/></td>
+    <td class="px-1 py-1"><input type="number" data-price="${p.id}" step="any" min="0" value="${p.price}" class="w-20 border rounded-lg px-1.5 py-1 text-xs" title="Price of one whole item"/></td>
+    <td class="px-1 py-1"><div class="text-xs mb-1">${stockLabelHtml(p)}</div><input type="number" data-stock="${p.id}" step="any" min="0" value="${fmtStock(p.stock)}" class="w-16 border rounded-lg px-1.5 py-1 text-xs text-slate-600" title="Packs (e.g. 1.23 = 1 full + 0.23 pack)"/></td>
+    <td class="px-1 py-1"><button type="button" data-del-prod="${p.id}" class="text-sm text-red-600 px-1">×</button></td>
   </tr>`;
   const rows=groupProducts(list).map(g=>{
     if(g.items.length===1)return prodRow(g.items[0],false);
     const open=grpOpen(g.key,!!q);
-    return `<tr class="border-t bg-slate-50"><td colspan="14" class="px-3 py-2"><button type="button" data-grp="${esc(g.key)}" class="w-full flex justify-between text-left font-semibold"><span><span class="inline-block w-4">${open?'\u25BE':'\u25B8'}</span> ${esc(g.label)}</span><span class="text-xs font-normal text-slate-500">${g.items.length} items</span></button></td></tr>${open?g.items.map(p=>prodRow(p,true)).join(''):''}`;
+    return `<tr class="border-t bg-slate-50"><td colspan="9" class="px-3 py-2"><button type="button" data-grp="${esc(g.key)}" class="w-full flex justify-between text-left font-semibold"><span><span class="inline-block w-4">${open?'\u25BE':'\u25B8'}</span> ${esc(g.label)}</span><span class="text-xs font-normal text-slate-500">${g.items.length} items</span></button></td></tr>${open?g.items.map(p=>prodRow(p,true)).join(''):''}`;
   }).join('');
   const bulkCatKeys=[...new Set([...(b.categories||[]).filter(k=>CATALOG[k]&&CATALOG[k].groups),...(b.products||[]).map(p=>p.sourceCat).filter(k=>k&&CATALOG[k]),'custom'])];
   return `<div class="space-y-4">
@@ -6680,7 +6749,7 @@ function secProducts(b,a){
     </div>
     <div id="bulkBox" class="rounded-xl border bg-slate-50 p-3">
       <p class="font-semibold text-sm">➕ Add one product or many variants at once</p>
-      <p class="text-xs text-slate-500 mt-1">Each row becomes its own product with its own price, stock, batch / expiry and barcode, named like <i>Kienyeji layers - Company A - 20 kg</i> or <i>Amoxicillin - Brand A - 3 x 10 tabs</i>. Adding just one product? Fill one row. SKU and short barcodes are generated if left blank.</p>
+      <p class="text-xs text-slate-500 mt-1">Each row becomes its own product with its own price, stock and barcode, named like <i>Kienyeji layers - Company A - 20 kg</i> or <i>Amoxicillin - Brand A - 3 x 10 tabs</i>. Adding just one product? Fill one row. SKU and short barcodes are generated if left blank.</p>
       <form id="bulkForm" class="mt-3 space-y-3 text-sm">
         <div class="grid sm:grid-cols-4 gap-2">
           <input name="name" required placeholder="Product name * (e.g. Kienyeji layers)" class="border rounded-xl px-3 py-2 sm:col-span-2"/>
@@ -6691,8 +6760,8 @@ function secProducts(b,a){
           <select name="partUnit" class="bp border rounded-xl px-3 py-2"><option value="tablet">Parts are tablets</option><option value="capsule">Parts are capsules</option><option value="pc">Parts are pieces</option></select>
           <p class="bp sm:col-span-4 text-xs text-slate-600">Per row give <b>packets per box</b> and <b>tablets per packet</b> (e.g. 3 and 10) and the price of the whole box. Packet and tablet prices are worked out automatically; type your own only to override. The cashier can then sell a box, a packet or any number of tablets.</p>
         </div>
-        <div class="overflow-x-auto"><table class="w-full text-xs min-w-[1000px]">
-          <thead><tr class="text-left text-slate-500"><th class="px-1">Company / brand</th><th class="px-1 np">Pack size</th><th class="px-1 np">Pack unit</th><th class="px-1 bp">Packets per box</th><th class="px-1 bp">Tablets per packet</th><th class="px-1">Price of 1 item (whole box)</th><th class="px-1 bp">Price / packet (optional)</th><th class="px-1 bp">Price / tablet (optional)</th><th class="px-1">Cost</th><th class="px-1">Opening stock</th><th class="px-1">Reorder</th><th class="px-1">Batch</th><th class="px-1">Expiry</th><th class="px-1">Barcode</th><th></th></tr></thead>
+        <div class="overflow-x-auto"><table class="w-full text-xs min-w-[620px]">
+          <thead><tr class="text-left text-slate-500"><th class="px-1">Company / brand</th><th class="px-1 np">Pack size</th><th class="px-1 np">Pack unit</th><th class="px-1 bp">Packets per box</th><th class="px-1 bp">Tablets per packet</th><th class="px-1">Price of 1 item (whole box)</th><th class="px-1 bp">Price / packet (optional)</th><th class="px-1 bp">Price / tablet (optional)</th><th class="px-1">Opening stock</th><th class="px-1">Reorder</th><th class="px-1">Barcode (scan or leave blank)</th><th></th><th></th></tr></thead>
           <tbody id="bulkRows"></tbody>
         </table></div>
         <div class="flex flex-wrap gap-2">
@@ -6714,10 +6783,9 @@ function secProducts(b,a){
     </div>
   </div>
   <input id="prodSearch" type="search" placeholder="Search name, SKU, barcode, category…" value="${esc(S.prodSearch||'')}" class="w-full border rounded-xl px-3 py-2 bg-white"/>
-  <div class="bg-white rounded-2xl border overflow-x-auto"><table class="w-full text-sm min-w-[900px]">
+  <div class="bg-white rounded-2xl border overflow-x-auto"><table class="w-full text-xs">
     <thead class="bg-slate-50 text-left text-slate-500 text-xs"><tr>
-      <th class="px-2 py-3">Img</th><th class="px-2 py-3">Name</th><th class="px-2 py-3">SKU</th><th class="px-2 py-3">Barcode</th><th class="px-2 py-3">Sub</th><th class="px-2 py-3" title="The whole item you stock and price, e.g. roll / pc / bag">Whole item unit</th><th class="px-2 py-3" title="What ONE whole item contains, e.g. 100 + m">Pack size · unit</th><th class="px-2 py-3" title="Optional: units per packet inside a box, price per packet, price per tablet">Packet size · prices</th><th class="px-2 py-3" title="Price of ONE whole item">Price per whole item</th><th class="px-2 py-3">Cost</th><th class="px-2 py-3">Stock</th><th class="px-2 py-3">Batch</th><th class="px-2 py-3">Expiry</th><th></th>
-    </tr></thead>
+      <th class="px-1 py-2">Img</th><th class="px-1 py-2">Name</th><th class="px-1 py-2">SKU · Group</th><th class="px-1 py-2">Barcode</th><th class="px-1 py-2" title="Whole item unit · pack size · pack unit (e.g. bag · 20 · kg)">Unit · pack size</th><th class="px-1 py-2" title="Optional: units per packet inside a box, price per packet, price per tablet">Packets</th><th class="px-1 py-2" title="Price of ONE whole item">Price</th><th class="px-1 py-2">Stock</th><th></th></tr></thead>
     <tbody>${rows||'<tr><td colspan="12" class="p-8 text-center text-slate-400">Empty catalog</td></tr>'}</tbody>
   </table></div>
   </div>`;
@@ -9475,7 +9543,7 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.getAttribut
     const b=biz();const o=(b.orders||[]).find(x=>x.id===S.viewInvoiceId);if(!o||o.status==='REFUNDED')return;
     (o.items||[]).forEach(it=>{
       const p=(b.products||[]).find(x=>x.id===it.product_id||x.name===it.name);
-      if(p)p.stock=Math.round(((Number(p.stock)||0)+stockNeeded(p,it.unit||productPriceUnit(p),Number(it.qty)||0))*1000000)/1000000;
+      if(p)stockSet(b,p,Math.round(((Number(p.stock)||0)+stockNeeded(p,it.unit||productPriceUnit(p),Number(it.qty)||0))*1000000)/1000000,o.id);
     });
     o.status='REFUNDED';o.refundedAt=today();
     saveBiz(b);pushAudit('refund',o.number,{ref:o.number,pub:'sale refunded'});toast('Refunded · stock restored');render();
@@ -9586,6 +9654,7 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.getAttribut
       if(errEl){errEl.textContent='Enter email and password';errEl.classList.remove('hidden')}
       return;
     }
+    bhBusyBtn(lf,'Signing in...');
     const finishServerLogin=function(data){
       API_TOKEN=data.token;
       try{localStorage.setItem('bh_api_token',API_TOKEN)}catch(e){}
@@ -9603,9 +9672,12 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.getAttribut
         else{const dd=db();dd.currentBizId=mine[0].id;save(dd);S.appView='dashboard';S.view='app';render()}
         clearWorkerSession();welcomeBack(u&&u.name||data.user&&data.user.name||'');try{fullServerSync({quiet:true})}catch(e){}
       };
-      if(typeof syncPull==='function'){
-        syncPull().then(goApp).catch(goApp);
-      }else goApp();
+      const haveLocal=db().businesses.some(function(b){return b.ownerId===u.id});
+      if(haveLocal||typeof syncPull!=='function'){
+        goApp();   /* dashboard opens immediately from this device's data; fullServerSync (inside goApp) refreshes it in the background */
+      }else{
+        syncPull().then(goApp).catch(goApp);   /* brand-new device: must fetch the businesses first */
+      }
     };
     const tryServerLogin=function(){
       return api('/api/login',{method:'POST',body:{email:email,password:password,clientOnly:true}}).then(finishServerLogin);
@@ -9664,6 +9736,7 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.getAttribut
   if(alf)alf.onsubmit=e=>{e.preventDefault();const fd=new FormData(alf);const d=db();
     const email=String(fd.get('email')).toLowerCase().trim();
     const err=document.getElementById('adminLoginErr');err.classList.add('hidden');
+    bhBusyBtn(alf,'Signing in...');
 
     if(SERVER_MODE){
       api('/api/login',{method:'POST',body:{email:email,password:fd.get('password'),adminOnly:true}}).then(function(data){
@@ -9675,8 +9748,11 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.getAttribut
         if(!u){u={id:data.user.id,email:data.user.email,password:'',name:data.user.name,role:'admin'};d.users.push(u)}
         else {u.role='admin';u.password=''}
         d.session=u.id;d.currentBizId=null;save(d);
-        syncPull().then(function(){S.view='admin';S.adminTab='overview';render();welcomeBack((data.user&&data.user.name)||'Admin','Admin')});
+        /* open the admin screen right away; the parallel refresh fills it in and re-renders when it lands */
+        S.view='admin';S.adminTab='overview';render();welcomeBack((data.user&&data.user.name)||'Admin','Admin');
+        syncPull().then(function(){if(S.view==='admin'&&!document.querySelector('input:focus,textarea:focus,select:focus'))render()}).catch(function(){});
       }).catch(function(e){
+        if(alf._bhUnbusy)alf._bhUnbusy();
         const d2=db();
         const local=d2.users.find(x=>x.email===email&&x.password&&x.password===fd.get('password'));
         if(local&&(local.role==='admin'||local.email===(d2.adminEmail||'admin@businesshub.ke')||email==='admin@businesshub.ke')){
@@ -10019,6 +10095,8 @@ render();
       const p=b.products.find(x=>x.id===row.id);
       const u=row.unit||(p&&p.unit)||'pc';
       let q=normalizeQty(u,inp.value);
+      /* kg / L: lowest sale is 0.5 (typing 0.1 sells 0.5; typing 0 removes the line) - unless less than that is left */
+      if((u==='kg'||u==='l')&&q>0&&q<0.5&&(!p||hasEnoughStock(p,u,0.5)))q=0.5;
       if(p&&!hasEnoughStock(p,u,q)){q=normalizeQty(u,Math.max(0,stockAvailableIn(p,u)));toast('Max available: '+q+' '+unitSuffix(u)+' ('+stockLabel(p)+')')}
       if(q<=0){b.cart=b.cart.filter(c=>c.id!==row.id)}
       else{row.qty=q;row.unit=u;refreshCartLinePrice(row,p||{})}
@@ -10176,7 +10254,7 @@ render();
 
   function saveProductFields(){
     const b=biz();if(!b)return 0;
-    const byId={};const before={};(b.products||[]).forEach(p=>{byId[p.id]=p;before[p.id]=JSON.stringify(p)});
+    const byId={};const before={};const stock0={};(b.products||[]).forEach(p=>{byId[p.id]=p;before[p.id]=JSON.stringify(p);stock0[p.id]=Number(p.stock)||0});
     document.querySelectorAll('[data-price]').forEach(inp=>{const p=byId[inp.getAttribute('data-price')];if(p){const v=Number(inp.value)||0;if(p.price!==v){p.price=v;p.reviewed=true}}});
     document.querySelectorAll('[data-pname]').forEach(inp=>{const p=byId[inp.getAttribute('data-pname')];if(p){const v=(inp.value||p.name).trim();if((p.name||'')!==v)p.name=v}});
     document.querySelectorAll('[data-punit]').forEach(sel=>{const p=byId[sel.getAttribute('data-punit')];if(p&&sel.value&&sel.closest('#regProductForm')==null&&p.unit!==sel.value){p.unit=sel.value;p.reviewed=true}});
@@ -10191,12 +10269,10 @@ render();
     document.querySelectorAll('[data-psku]').forEach(inp=>{const p=byId[inp.getAttribute('data-psku')];if(p){const v=(inp.value||'').trim();if((p.sku||'')!==v)p.sku=v}});
     document.querySelectorAll('[data-pbarcode]').forEach(inp=>{const p=byId[inp.getAttribute('data-pbarcode')];if(p){const v=(inp.value||'').trim();if((p.barcode||'')!==v)p.barcode=v}});
     document.querySelectorAll('[data-psub]').forEach(inp=>{const p=byId[inp.getAttribute('data-psub')];if(p){const v=(inp.value||'Custom').trim();if((p.sub||'')!==v)p.sub=v}});
-    document.querySelectorAll('[data-pcost]').forEach(inp=>{const p=byId[inp.getAttribute('data-pcost')];if(p){const v=inp.value===''?null:Number(inp.value);if((p.cost==null?null:p.cost)!==v)p.cost=v}});
     document.querySelectorAll('[data-stock]').forEach(inp=>{const p=byId[inp.getAttribute('data-stock')];if(p){const v=Number(inp.value)||0;if(p.stock!==v)p.stock=v}});
-    document.querySelectorAll('[data-pbatch]').forEach(inp=>{const p=byId[inp.getAttribute('data-pbatch')];if(p){const v=(inp.value||'').trim();if((p.batch||'')!==v)p.batch=v}});
-    document.querySelectorAll('[data-pexpiry]').forEach(inp=>{const p=byId[inp.getAttribute('data-pexpiry')];if(p){const v=(inp.value||'').trim();if((p.expiry||'')!==v)p.expiry=v}});
     document.querySelectorAll('[data-pimage]').forEach(inp=>{const p=byId[inp.getAttribute('data-pimage')];if(p){const v=(inp.value||'').trim();if((p.image||'')!==v)p.image=v}});
     document.querySelectorAll('[data-stock]').forEach(inp=>{const p=byId[inp.getAttribute('data-stock')];if(p){const v=Math.max(0,Number(inp.value)||0);if(p.stock!==v)p.stock=v}});
+    (b.products||[]).forEach(function(p){if(p&&stock0[p.id]!=null&&(Number(p.stock)||0)!==stock0[p.id])stockAdjAdd(b,p.id,(Number(p.stock)||0)-stock0[p.id])});
     // stamp ONLY the products that really changed, so other devices' newer stock/price is not overwritten
     const now=new Date().toISOString();let changed=0;
     (b.products||[]).forEach(function(p){ if(p&&JSON.stringify(p)!==before[p.id]){ p.updatedAt=now; changed++; } });
@@ -10225,7 +10301,7 @@ render();
     // size all boxes once, in a single batch after layout (not 3 timers + an observer per box)
     requestAnimationFrame(function(){tas.forEach(fit)});
   })();
-  document.querySelectorAll('[data-price],[data-pname],[data-psku],[data-pbarcode],[data-psub],[data-pimage],[data-stock],[data-pcost],[data-pbatch],[data-pexpiry],[data-ppack],[data-ppacku]').forEach(inp=>{inp.onchange=()=>{saveProductFields();afterProductSave()}});
+  document.querySelectorAll('[data-price],[data-pname],[data-psku],[data-pbarcode],[data-psub],[data-pimage],[data-stock],[data-ppack],[data-ppacku]').forEach(inp=>{inp.onchange=()=>{saveProductFields();afterProductSave()}});
   const autoImgBtn=document.getElementById('autoImages');
   if(autoImgBtn)autoImgBtn.onclick=()=>{const b=biz();let n=0;(b.products||[]).forEach(p=>{p.image=autoImageFor(p.name,p.sourceCat,p.sub);n++});saveBiz(b);render();toast('Images set on '+n+' products')};
   const sap=document.getElementById('saveAllProd');
@@ -10320,7 +10396,7 @@ render();
         if(!b.purchases)b.purchases=[];if(!b.expenses)b.expenses=[];
         lines.forEach(function(L){const total=money(L.qty*L.cost);b.purN=(b.purN||0)+1;
           b.purchases.push({id:uid(),number:'PO-'+String(b.purN).padStart(4,'0'),date:today(),supplierName:supName,itemName:L.prod.name,productId:L.prod.id,qty:L.qty,unit:L.unit,unitCost:L.cost,total:total});
-          L.prod.stock=Math.round(((Number(L.prod.stock)||0)+L.qty)*10000)/10000;
+          stockSet(b,L.prod,Math.round(((Number(L.prod.stock)||0)+L.qty)*10000)/10000);
           if(total>0)b.expenses.push({id:uid(),type:'EXPENSE',amount:total,description:'Purchase '+L.prod.name+(supName?' from '+supName:''),date:today()});
           n++;grand+=total});
         S.purBasket={};S.purSupplier='';saveBiz(b);render();toast('Purchase confirmed - '+n+' item'+(n>1?'s':'')+' added to stock ('+kes(money(grand))+')');
@@ -10356,7 +10432,7 @@ render();
       b.purN=(b.purN||0)+1;
       if(!b.purchases)b.purchases=[];
       b.purchases.push({id:uid(),number:'PO-'+String(b.purN).padStart(4,'0'),date:today(),supplierName:supName,itemName:prod.name,productId:prod.id,qty:qtyN,unit,unitCost:cost,total});
-      prod.stock=Math.round(((Number(prod.stock)||0)+qtyN)*10000)/10000;
+      stockSet(b,prod,Math.round(((Number(prod.stock)||0)+qtyN)*10000)/10000);
       if(!b.expenses)b.expenses=[];
       b.expenses.push({id:uid(),type:'EXPENSE',amount:total,description:'Purchase '+prod.name+(supName?' from '+supName:''),date:today()});
       saveBiz(b);closeModal();render();toast('Purchase recorded - stock updated')}
@@ -10431,7 +10507,7 @@ render();
     if(!confirm('Cancel this online order and restore stock?'))return;
     const b=biz();const o=b.orders.find(x=>x.id===btn.getAttribute('data-cancel-online'));
     if(!o||o.status==='CANCELLED')return;
-    (o.items||[]).forEach(it=>{const p=b.products.find(x=>x.id===it.product_id);if(p)p.stock=Math.round(((p.stock||0)+stockNeeded(p,it.unit||p.unit,it.qty||0))*1000000)/1000000});
+    (o.items||[]).forEach(it=>{const p=b.products.find(x=>x.id===it.product_id);if(p)stockSet(b,p,Math.round(((p.stock||0)+stockNeeded(p,it.unit||p.unit,it.qty||0))*1000000)/1000000,o.id)});
     o.status='CANCELLED';saveBiz(b);render();toast('Order cancelled · stock restored')});
 
 
@@ -10654,7 +10730,7 @@ render();
     }
     const finishOnline=function(receipt,status){
       b.orderN=(b.orderN||0)+1;b.onlineN=(b.onlineN||0)+1;
-      const items=S.onlineCart.map(c=>({name:c.name,qty:c.qty,price:c.price,product_id:c.id,unit:c.unit||'pc'}));
+      const items=S.onlineCart.map(c=>({name:c.name,qty:c.qty,price:c.price,product_id:c.id,unit:c.unit||'pc',stockUsed:c.qty}));
       S.onlineCart.forEach(c=>{const p=b.products.find(x=>x.id===c.id);if(p)p.stock=Math.max(0,(p.stock||0)-c.qty)});
       const order={id:uid(),number:'WEB-'+String(b.onlineN).padStart(4,'0'),date:today(),items:items,total:total,status:status||'PENDING',
         payMethod:payMethod,method:payMethod,phone:phone,customerName:name,fulfillment:fulfill,deliveryAddress:fulfill==='delivery'?delivAddr:'',receipt:receipt||'PENDING-PAY',source:'online',orderStatus:'NEW',paymentStatus:'PENDING',deliveryFee:Number((biz()&&biz().deliveryFee)||0),branchId:(biz()&&biz().currentBranchId)||'main'};
@@ -11257,7 +11333,7 @@ render();
       o.orderStatus=sel.value;
       if(sel.value==='DELIVERED'){o.status=o.status==='CREDIT'?o.status:'PAID';o.paymentStatus=o.paymentStatus||'PAID'}
       if(sel.value==='CANCELLED'&&o.status!=='CANCELLED'){
-        (o.items||[]).forEach(it=>{const p=(b.products||[]).find(x=>x.id===it.product_id);if(p)p.stock=Math.round(((Number(p.stock)||0)+stockNeeded(p,it.unit||productPriceUnit(p),Number(it.qty)||0))*1000000)/1000000});
+        (o.items||[]).forEach(it=>{const p=(b.products||[]).find(x=>x.id===it.product_id);if(p)stockSet(b,p,Math.round(((Number(p.stock)||0)+stockNeeded(p,it.unit||productPriceUnit(p),Number(it.qty)||0))*1000000)/1000000,o.id)});
         o.status='CANCELLED';
       }
       saveBiz(b);toast('Order '+o.number+' → '+sel.value);render();
@@ -11283,22 +11359,22 @@ render();
     let qty=normalizeQty(unit,fd.get('qty'));
     if(type==='receive'){
       if(qty<=0){alert('Qty must be positive');return}
-      p.stock=normalizeQty(unit,(Number(p.stock)||0)+qty);
+      stockSet(b,p,normalizeQty(unit,(Number(p.stock)||0)+qty));
       if(fd.get('batch'))p.batch=fd.get('batch');
       if(!p.unit)p.unit=unit;
       recordMovement(b,{type:'RECEIVE',productId:p.id,productName:p.name,qty,batch:fd.get('batch'),note:(fd.get('note')||'')+' ['+unitSuffix(unit)+']'});
     }else if(type==='issue'){
       if(qty<=0){alert('Qty must be positive');return}
       if((p.stock||0)<qty){alert('Insufficient stock');return}
-      p.stock=normalizeQty(unit,(Number(p.stock)||0)-qty);
+      stockSet(b,p,normalizeQty(unit,(Number(p.stock)||0)-qty));
       recordMovement(b,{type:'ISSUE',productId:p.id,productName:p.name,qty:-qty,batch:fd.get('batch'),note:(fd.get('note')||'')+' ['+unitSuffix(unit)+']'});
     }else if(type==='adjust'){
       if(fd.get('absolute')){
         const prev=Number(p.stock)||0;
-        p.stock=normalizeQty(unit,qty);
+        stockSet(b,p,normalizeQty(unit,qty));
         recordMovement(b,{type:'ADJUST',productId:p.id,productName:p.name,qty:normalizeQty(unit,qty-prev),batch:fd.get('batch'),note:(fd.get('note')||'absolute set')+' ['+unitSuffix(unit)+']'});
       }else{
-        p.stock=normalizeQty(unit,(Number(p.stock)||0)+qty);
+        stockSet(b,p,normalizeQty(unit,(Number(p.stock)||0)+qty));
         recordMovement(b,{type:'ADJUST',productId:p.id,productName:p.name,qty,batch:fd.get('batch'),note:(fd.get('note')||'')+' ['+unitSuffix(unit)+']'});
       }
     }
@@ -11337,12 +11413,13 @@ render();
         +inp('boxPackets','e.g. 3','n','w-20','bp')+inp('perPacket','e.g. 10','n','w-20','bp')
         +inp('price','Price','n')
         +inp('priceSub','auto','n','w-20','bp')+inp('priceContent','auto','n','w-20','bp')
-        +inp('cost','Cost','n')+inp('stock','0','n')+inp('reorder','5','n','w-16')
-        +inp('batch','Batch',0,'w-24')+inp('expiry','','d','w-32')
+        +inp('stock','0','n')+inp('reorder','5','n','w-16')
         +inp('barcode','scan / auto',0,'w-28','','data-scan-target="row"')
+        +'<td class="px-1"><button type="button" data-rowscan class="px-2 py-1.5 rounded-lg border-2 border-teal-600 bg-teal-50 text-xs font-semibold" title="Scan the real barcode with the camera">📷</button></td>'
         +'<td class="px-1"><button type="button" data-rm class="text-red-600">×</button></td>';
       if(src){tr.querySelectorAll('[data-f]').forEach(el=>{el.value=src.querySelector(`[data-f="${el.dataset.f}"]`).value});const bc=tr.querySelector('[data-f="barcode"]');if(bc)bc.value=''}
       tr.querySelector('[data-rm]').onclick=()=>{if(rowsEl.children.length>1)tr.remove()};
+      tr.querySelector('[data-rowscan]').onclick=()=>{const bc=tr.querySelector('[data-f="barcode"]');startCameraBarcodeScan(code=>{bc.value=code;toast('Barcode captured: '+code)})};
       rowsEl.appendChild(tr);
     };
     const partsChk=document.getElementById('bulkParts');
@@ -11375,7 +11452,7 @@ render();
       const partUnit=String(fd.get('partUnit')||'tablet');
       const existingCodes=new Set((b.products||[]).map(x=>String(x.barcode||'').trim()).filter(Boolean));
       for(const tr of rowsEl.children){
-        const g=n=>String(tr.querySelector(`[data-f="${n}"]`).value||'').trim();
+        const g=n=>{const el=tr.querySelector(`[data-f="${n}"]`);return el?String(el.value||'').trim():''};
         const brand=g('brand');
         let packQty,packUnit,subQty=0,pq=0,bp=0,pp=0;
         if(parts){
@@ -11454,6 +11531,17 @@ render();
       scanRegisterModal(code,0);
     }
   };
+  document.querySelectorAll('[data-pscan]').forEach(function(btn){
+    btn.onclick=function(){
+      const inp=document.querySelector('[data-pbarcode="'+btn.getAttribute('data-pscan')+'"]');if(!inp)return;
+      inp.focus();try{inp.select()}catch(e){}
+      startCameraBarcodeScan(function(code){
+        const b=biz();const dup=(b.products||[]).find(function(x){return x.id!==btn.getAttribute('data-pscan')&&String(x.barcode||'').trim()===code});
+        if(dup){toast('Barcode '+code+' already belongs to '+dup.name);return}
+        inp.value=code;inp.dispatchEvent(new Event('change',{bubbles:true}));toast('Barcode saved: '+code);
+      });
+    };
+  });
   const prodCameraScan=document.getElementById('prodCameraScan');
   if(prodCameraScan)prodCameraScan.onclick=()=>startCameraBarcodeScan(code=>{
     const p=findProductByBarcode(biz(),code);
@@ -11486,7 +11574,12 @@ render();
       const b=biz();const row=(b.cart||[]).find(c=>c.id===sel.getAttribute('data-cunit'));
       if(!row)return;
       const p=(b.products||[]).find(x=>x.id===row.id)||{};
+      const prevU=row.unit||productPriceUnit(p);
       row.unit=sel.value||productPriceUnit(p);delete row.customPrice;
+      /* whole -> kg / L / m ...: start at the smallest sensible sale (0.5 kg) instead of carrying over 1 or 0.001; measured -> whole: 1 */
+      if(row.unit!==prevU){const nm=unitMeta(row.unit),om=unitMeta(prevU);
+        if(!nm.whole&&om.whole)row.qty=cartStep(row.unit);
+        else if(nm.whole&&!om.whole)row.qty=1;}
       row.qty=normalizeQty(row.unit,row.qty);
       if(p.id&&!hasEnoughStock(p,row.unit,row.qty)){row.qty=normalizeQty(row.unit,Math.max(0,stockAvailableIn(p,row.unit)));toast('Qty reduced to available stock')}
       if(row.qty<=0)b.cart=b.cart.filter(c=>c.id!==row.id);else refreshCartLinePrice(row,p);
@@ -12327,7 +12420,7 @@ function scanCatalog(code){
   const b=biz();const p=findProductByBarcode(b,code);
   if(S.scanRegMode==='count'){
     if(p){
-      p.stock=Math.round(((Number(p.stock)||0)+1)*10000)/10000;
+      stockSet(b,p,Math.round(((Number(p.stock)||0)+1)*10000)/10000);
       recordMovement(b,{type:'RECEIVE',productId:p.id,productName:p.name,qty:1,note:'Scan count'});
       saveBiz(b);scanBeep(true);S.scanLast=p.name+' → stock '+stockLabel(p,true);render();return;
     }
@@ -12541,8 +12634,8 @@ setInterval(function(){
     el.innerHTML='<span class="dot"></span><span class="v"></span><button type="button">Update</button>';
     document.body.appendChild(el);txt=el.querySelector('.v');btn=el.querySelector('button');btn.onclick=function(){run()};
     ov=document.createElement('div');ov.id='bhUpd';
-    ov.innerHTML='<div class="card"><div class="spin"></div><h3></h3><p></p><button type="button">Close</button></div>';
-    document.body.appendChild(ov);ov.querySelector('button').onclick=function(){ov.classList.remove('show','err')};
+    ov.innerHTML='<div class="card"><div class="spin"></div><h3></h3><p></p><div class="prog"><div class="row"><span>Download</span><b id="bhDlPct">0%</b></div><div class="track" id="bhDlTr"><i id="bhDlBar"></i></div><div class="row"><span>Install</span><b id="bhInPct">0%</b></div><div class="track inst" id="bhInTr"><i id="bhInBar"></i></div></div><button type="button">Close</button></div>';
+    document.body.appendChild(ov);ov.querySelector('button').onclick=function(){ov.classList.remove('show','err','has-prog')};
     return el;
   }
   function onDashboard(){
@@ -12567,28 +12660,45 @@ setInterval(function(){
   }
   window.bhVerPaint=paint;
   function overlay(title,msg,err){mount();ov.classList.add('show');ov.classList.toggle('err',!!err);ov.querySelector('h3').textContent=title;ov.querySelector('p').textContent=msg||''}
+  var _dl=0,_in=0;
+  function setBar(kind,pct){
+    pct=Math.max(0,Math.min(100,Math.round(pct)));
+    if(kind==='dl'){if(pct<_dl)pct=_dl;_dl=pct}else{if(pct<_in)pct=_in;_in=pct}
+    var b=document.getElementById(kind==='dl'?'bhDlBar':'bhInBar'),t=document.getElementById(kind==='dl'?'bhDlPct':'bhInPct'),tr=document.getElementById(kind==='dl'?'bhDlTr':'bhInTr');
+    if(b)b.style.width=pct+'%';if(t)t.textContent=pct+'%';if(tr)tr.classList.toggle('done',pct>=100);
+  }
+  function showProg(on){mount();ov.classList.toggle('has-prog',!!on);if(on){_dl=0;_in=0;setBar('dl',0);setBar('in',0)}}
+  /* slowly creep the install bar toward a ceiling while a step with no real progress is running */
+  function creep(to,ms){var t0=Date.now(),from=_in;var id=setInterval(function(){var k=Math.min(1,(Date.now()-t0)/ms);setBar('in',from+(to-from)*k);if(k>=1)clearInterval(id)},120);return function(){clearInterval(id)}}
   function check(){
     if(navigator.onLine===false)return;
     fetch('/api/version?_='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(v){if(v&&v.version){st.latest=v;paint()}}).catch(function(){});
   }
   async function refreshSW(v){
-    if(!('serviceWorker' in navigator)||!window.caches)return;
+    if(!('serviceWorker' in navigator)||!window.caches){setBar('in',90);return}
     var reg=null;try{reg=await navigator.serviceWorker.getRegistration('/')}catch(e){}
+    setBar('in',15);
     if(reg){
+      var stop=creep(45,6000);
       try{await reg.update()}catch(e){}
       var w=reg.installing||reg.waiting;
       if(w&&w.state!=='activated'&&w.state!=='redundant'){
         await within(new Promise(function(res){w.addEventListener('statechange',function(){if(w.state==='activated'||w.state==='redundant')res()})}),25000);
       }
+      stop();
     }
+    setBar('in',50);
     var names=await caches.keys(),want='bh-offline-'+v.build,ready=false;
     if(names.indexOf(want)>=0){try{var c=await caches.open(want);ready=!!(await c.match('/index.html'))}catch(e){}}
+    setBar('in',65);
     if(!ready){   /* new shell not stored: wipe the old shell + worker; the fresh load rebuilds both (we confirmed we are online) */
       if(reg){try{await reg.unregister()}catch(e){}}
+      setBar('in',78);
       await Promise.all(names.filter(function(n){return /^bh-offline-/.test(n)}).map(function(n){return caches.delete(n)}));
     }else{
       await Promise.all(names.filter(function(n){return /^bh-offline-/.test(n)&&n!==want}).map(function(n){return caches.delete(n)}));
     }
+    setBar('in',90);
   }
   async function run(){
     if(st.busy)return;
@@ -12602,19 +12712,35 @@ setInterval(function(){
       overlay('Updating MyBusinessHub','Saving your latest data...');
       try{if(typeof fullServerSync==='function')await within(fullServerSync({quiet:true}),12000);else if(typeof flushOfflineSales==='function')flushOfflineSales()}catch(e){}
       try{if(typeof flushDirtyBusinesses==='function')await within(flushDirtyBusinesses(),8000)}catch(e){}
-      overlay('Updating MyBusinessHub','Downloading version v'+v.version+'...');
+      showProg(true);
+      overlay('Downloading update','Downloading version v'+v.version+'...');
       var pr=await fetch('/index.html',{cache:'reload'});     /* refreshes the browser copy of the page itself */
       if(!pr.ok)throw new Error('The server did not return the new version. Try again in a moment. Nothing was changed.');
-      var html=await pr.text();
+      var html='';
+      var total=Number(pr.headers.get('content-length'))||0;
+      if(pr.headers.get('content-encoding'))total=0;           /* compressed size is not the real size */
+      if(!total){try{total=Number(localStorage.getItem('bh_html_size'))||0}catch(e){}}
+      if(!total)total=Math.max(400000,document.documentElement.outerHTML.length);
+      if(pr.body&&pr.body.getReader){
+        var rd=pr.body.getReader(),dec=new TextDecoder('utf-8'),got=0;
+        for(;;){var ch=await rd.read();if(ch.done)break;got+=ch.value.length;html+=dec.decode(ch.value,{stream:true});setBar('dl',Math.min(99,got/total*100))}
+        html+=dec.decode();
+        try{localStorage.setItem('bh_html_size',String(got))}catch(e){}
+      }else{html=await pr.text();}
+      setBar('dl',100);
       if(known&&html.indexOf("build:'"+v.build+"'")<0)throw new Error('The server is still switching to the new version. Wait a few seconds and press Update again. Nothing was changed.');
+      overlay('Installing update','Installing v'+v.version+'... please keep the app open.');
+      setBar('in',5);
+      await sleep(300);
       await refreshSW(v);
       try{localStorage.setItem('bh_upd_target',JSON.stringify({build:v.build,version:v.version,from:(APP.version||'')+'/'+(APP.build||''),at:Date.now()}))}catch(e){}
-      overlay('Updating MyBusinessHub','Restarting on v'+v.version+'... your data is kept.');
+      overlay('Installed','Restarting on v'+v.version+'... your data is kept.');
+      setBar('in',100);
       await sleep(600);
       var u=new URL(location.href);u.searchParams.set('_u',v.build);location.replace(u.toString());
     }catch(e){
       st.busy=false;window.__bhUpdating=false;paint();
-      overlay('Update not completed',(e&&e.message)||'Something went wrong. Try again.',true);
+      showProg(false);overlay('Update not completed',(e&&e.message)||'Something went wrong. Try again.',true);
     }
   }
   window.bhRunUpdate=run;
