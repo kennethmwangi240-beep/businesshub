@@ -2434,8 +2434,15 @@ function stockAdjAdd(b,pid,delta,cx){
 }
 function stockSet(b,p,v,cx){const old=Number(p.stock)||0;p.stock=v;stockAdjAdd(b,p.id,(Number(v)||0)-old,cx)}
 function bhOrderKeyC(o){return !o?null:(o.idempotencyKey?'ik:'+o.idempotencyKey:(o.id?'id:'+o.id:(o.offlineId?'oid:'+o.offlineId:null)))}
+/** a conflict marked resolved on either side stays resolved (a sync reply must not reopen it) */
+function cotmKeepResolved(lb,rb){
+  const done={};
+  [lb,rb].forEach(function(x){((x&&x.cotmConflicts)||[]).forEach(function(c){if(c&&c.status==='resolved')done[c.id]=c})});
+  [lb,rb].forEach(function(x){if(x&&x.cotmConflicts)x.cotmConflicts=x.cotmConflicts.map(function(c){return (c&&done[c.id])||c})});
+}
 /** local business lb + server copy rb -> products with the right stock, adjustments still to upload, and sales still to upload */
 function rebaseStock(lb,rb){
+  cotmKeepResolved(lb,rb);
   const seenAdj=new Set(rb.stockAdjSeen||[]);
   const srvKeys=new Set((rb.orders||[]).map(bhOrderKeyC).filter(Boolean));
   const srvIds=new Set((rb.orders||[]).map(function(o){return o&&o.id}).filter(Boolean));
@@ -5319,6 +5326,7 @@ function viewWorkerApp(){
   const weekSales=myOrders.filter(o=>o.date>=weekStart);
   const monthPrefix=today().slice(0,7);
   const monthSales=myOrders.filter(o=>String(o.date||'').startsWith(monthPrefix));
+  WORKER_SUM={sales:todaySales,note:'Worker: '+(w.firstName||w.name||'')};
   const shift=currentShift(b);
   const commissionPct=Number(w.commissionPct||0);
   const commissionEarned=money(sum(monthSales)*commissionPct/100);
@@ -5344,6 +5352,7 @@ function viewWorkerApp(){
         <p class="text-sm mt-1 text-slate-300">${esc(b.name)} · ${esc(w.role||'cashier')}</p>
       </div>
       ${salesTilesHtml(salesSplit(todaySales,b),'My sales today')}
+      <div>${summaryBtnHtml('workerSumPrint',"Print today's summary")}</div>
       <div class="grid md:grid-cols-2 gap-3">
         ${salesTilesHtml(salesSplit(weekSales,b),'My sales - last 7 days')}
         ${salesTilesHtml(salesSplit(monthSales,b),'My sales - this month')}
@@ -5911,7 +5920,6 @@ function secDash(b,a){
     const bo=orders.filter(o=>(o.branchId||'main')===br.id);
     return {name:br.name,n:bo.length,total:money(bo.reduce((s,o)=>s+Number(o.total||0),0))};
   });
-  const recentInv=(b.orders||[]).slice().reverse().slice(0,6);
   const tips=typeof aiInsights==='function'?aiInsights(b).slice(0,3):[];
   const trialBanner=expiryBanner(b,true).includes('expiry-banner')?'':expiryBanner(b,true);
   const teamBanner=(b.shopMode==='team')?`<div class="bg-slate-900 text-white rounded-2xl p-4 mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -5924,6 +5932,9 @@ function secDash(b,a){
   const workerOpts=workers.map(w=>`<option value="${w.id}" ${worker===w.id?'selected':''}>${esc(w.firstName||w.name||'')}</option>`).join('');
   const branchOpts=branches.map(br=>`<option value="${br.id}" ${branch===br.id?'selected':''}>${esc(br.name)}</option>`).join('');
   const cats=[...new Set((b.categories||[]).concat((b.products||[]).map(p=>p.category).filter(Boolean)))];
+  const oneDay=from&&from===to;
+  OWNER_SUM={sales:orders,title:oneDay?'DAILY SALES SUMMARY':'SALES SUMMARY',period:oneDay?from:(from||'start')+' to '+(to||today()),
+    note:[worker,branch,cat,pay].some(x=>x&&x!=='all')?'Filtered sales only':''};
   return `<div class="space-y-4">
     ${teamBanner}${trialBanner}
     <div class="rounded-2xl border p-3 bg-white/90 flex flex-wrap gap-2 items-end text-sm">
@@ -5936,6 +5947,7 @@ function secDash(b,a){
       <button type="button" id="dashApply" class="px-3 py-1.5 rounded-lg text-white text-sm font-medium" style="background:${a}">Apply</button>
     </div>
     ${salesTilesHtml(salesSplit(orders,b),'Sales for the selected period')}
+    <div>${summaryBtnHtml('ownerSumPrint','Print summary report')}</div>
     <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
       <div class="rounded-2xl p-4 border bg-gradient-to-br from-sky-50 to-white border-sky-100"><p class="text-xs text-sky-800">Total income</p><p class="text-xl font-bold text-sky-900">${kes(totalIncome)}</p></div>
       <div class="rounded-2xl p-4 border bg-gradient-to-br from-rose-50 to-white border-rose-100"><p class="text-xs text-rose-800">Total expenses</p><p class="text-xl font-bold text-rose-900">${kes(expenses)}</p></div>
@@ -5947,19 +5959,23 @@ function secDash(b,a){
       <h3 class="font-semibold mb-2">Sales by branch</h3>
       ${branchPerf.map(br=>`<div class="flex justify-between text-sm border-b py-1.5"><span>${esc(br.name)}</span><span>${br.n} · ${kes(br.total)}</span></div>`).join('')}
     </div>`:''}
-    <div class="grid md:grid-cols-2 gap-3">
-      <div class="rounded-2xl border p-4 bg-white">
-        <div class="flex justify-between items-center mb-2"><h3 class="font-semibold">Recent invoices</h3><button type="button" data-nav="invoices" class="text-xs underline">All</button></div>
-        ${recentInv.map(o=>`<button type="button" data-open-inv="${o.id}" class="w-full text-left text-sm border-b py-2 flex justify-between hover:bg-slate-50"><span>${esc(o.number)} · ${esc(o.payMethod||'')}</span><span>${kes(o.total)}</span></button>`).join('')||'<p class="text-slate-400 text-sm">No invoices</p>'}
-      </div>
       <div class="rounded-2xl border p-4 ${alertLevel==='danger'?'bh-alert-danger':alertLevel==='warn'?'bh-alert-warn':'bg-white'}">
         <h3 class="font-semibold mb-2 flex items-center gap-2">${alertLevel!=='ok'?'<span class="bh-dot '+(alertLevel==='danger'?'bh-dot-red':'bh-dot-amber')+'"></span>':''}Low stock & expiry${lowAll.length+expAll.length?' <span class="text-xs font-bold px-2 py-0.5 rounded-full text-white '+(alertLevel==='danger'?'bg-red-600':'bg-amber-600')+'">'+(lowAll.length+expAll.length)+'</span>':''}</h3>
-        ${lowStock.length?lowStock.map(p=>{const st=p.stock||0,rl=p.reorder||5,out=st<=0,crit=!out&&st<=rl/2;const pct=Math.max(0,Math.min(100,Math.round(st/Math.max(rl,1)*100)));return `<div class="mb-2 ${out?'bh-blink':''}"><p class="text-sm font-medium ${out||crit?'text-red-700':'text-amber-800'}">${out?'⛔':'⚠'} ${esc(p.name)} · ${out?'OUT OF STOCK':stockLabel(p,true)+' left'}</p><div class="h-1.5 rounded-full bg-slate-200 overflow-hidden"><div class="h-full ${out||crit?'bg-red-600':'bg-amber-500'}" style="width:${pct}%"></div></div></div>`}).join(''):'<p class="text-sm text-slate-400">No low stock</p>'}
+        ${(()=>{
+          const rows=lowStock.concat(expiryAlerts.filter(p=>!lowStock.includes(p)));
+          if(!rows.length)return '<p class="text-sm text-slate-500">All items are well stocked and none are near expiry.</p>';
+          return '<div class="overflow-x-auto rounded-xl border bg-white"><table class="w-full text-sm text-left"><thead class="bg-slate-50 text-xs text-slate-500"><tr><th class="px-3 py-2">Item</th><th class="px-3 py-2">Pack size / unit</th><th class="px-3 py-2">Status</th></tr></thead><tbody>'
+            +rows.map(p=>{
+              const out=(Number(p.stock)||0)<=0,low=lowAll.includes(p),base=unitSuffix(productPriceUnit(p));
+              const pack=productHasContent(p)?fmtStock(productPackQty(p))+' '+unitSuffix(productPackUnit(p))+' per '+base:unitLabel(productPriceUnit(p));
+              const n=expAll.includes(p)?daysTo(p.expiry):null;
+              const exp=n===null?'':'<span class="block text-xs font-normal '+(n<=7?'text-red-700':'text-amber-800')+'">'+(n<=0?'Expired ':'Expires ')+esc(p.expiry)+'</span>';
+              return '<tr class="border-t align-top"><td class="px-3 py-2 font-medium">'+esc(p.name)+exp+'</td><td class="px-3 py-2">'+esc(pack)+'</td><td class="px-3 py-2 font-semibold '+(out?'text-red-700':low?'text-amber-800':'text-slate-700')+'">'+(out?'Out of stock':esc(stockLabel(p,true))+' remaining')+'</td></tr>';
+            }).join('')+'</tbody></table></div>';
+        })()}
         ${lowAll.length?'<button type="button" data-dash-stock="low" class="mt-1 w-full text-sm font-semibold px-3 py-2 rounded-xl border border-amber-400 bg-white text-amber-900">See all '+lowAll.length+' low-stock items →</button>':''}
-        ${expiryAlerts.length?'<hr class="my-2"/>'+expiryAlerts.map(p=>{const n=daysTo(p.expiry);const gone=n<=0;return `<p class="text-sm ${gone||n<=7?'text-red-700 font-semibold':'text-amber-800'} ${gone?'bh-blink':''}">${gone?'⛔ EXPIRED':'📅'} ${esc(p.name)} · ${gone?'expired '+esc(p.expiry):'exp '+esc(p.expiry)+' ('+n+' day'+(n===1?'':'s')+')'}</p>`}).join(''):''}
         ${expAll.length?'<button type="button" data-dash-stock="expiry" class="mt-2 w-full text-sm font-semibold px-3 py-2 rounded-xl border border-red-400 bg-white text-red-800">See all '+expAll.length+' near-expiry items →</button>':''}
       </div>
-    </div>
     <div class="flex flex-wrap gap-2">
       <button type="button" data-nav="shop" class="px-5 py-2.5 rounded-xl text-white font-semibold" style="background:${a}">Open POS</button>
       <button type="button" data-nav="wallet" class="px-5 py-2.5 rounded-xl border bg-white font-medium">Sales & expense charts</button>
@@ -7171,10 +7187,13 @@ function printStockReport(b){
   w.document.open();w.document.write(html);w.document.close();
 }
 /** Daily summary receipt: same look as the sales receipt, but with the day's totals (total, cash, M-Pesa Till / Paybill) */
-function printDailySummary(b,day){
+function printDailySummary(b,day,opt){
   if(!b)return;
   day=day||today();
-  const sales=paidOrders(b).filter(o=>parseDay(o.date)===day);
+  opt=opt||{};
+  const sales=opt.sales||paidOrders(b).filter(o=>parseDay(o.date)===day);
+  const title=opt.title||'DAILY SALES SUMMARY';
+  const period=opt.period||day;
   const r=salesSplit(sales,b);
   const items=sales.reduce((n,o)=>n+(o.items||[]).reduce((q,it)=>q+(Number(it.qty)||0),0),0);
   const disc=money(sales.reduce((t,o)=>t+(Number(o.discountAmt)||0),0));
@@ -7191,8 +7210,9 @@ function printDailySummary(b,day){
    +'<div class="ctr"><div class="big">'+esc(b.name)+'</div>'
    +(b.address?'<div class="sm">'+esc(b.address)+'</div>':'')
    +(b.phone?'<div class="sm">Tel: '+esc(b.phone)+'</div>':'')
-   +'<div class="b" style="margin-top:6px;letter-spacing:1px">DAILY SALES SUMMARY</div>'
-   +'<div class="sm">Date: <b>'+esc(day)+'</b></div>'
+   +'<div class="b" style="margin-top:6px;letter-spacing:1px">'+esc(title)+'</div>'
+   +'<div class="sm">Date: <b>'+esc(period)+'</b></div>'
+   +(opt.note?'<div class="sm">'+esc(opt.note)+'</div>':'')
    +'<div class="sm">Printed: '+esc(day===today()?'today ':'')+esc(nowT)+'</div></div>'
    +dot
    +kvn('Sales made',r.n)
@@ -7210,12 +7230,53 @@ function printDailySummary(b,day){
    +(user&&(user.name||user.email)?'<div class="sm">Printed by: '+esc(user.name||user.email)+'</div>':'')
    +'<div class="ctr sm" style="margin-top:6px"><div class="b">End of summary</div><div>'+esc(b.name)+'</div></div>'
    +'</div></body></html>';
-  const fixed=html;
-  try{tpPrintHtml(fixed)}catch(e){
-    const w=window.open('','_blank','width=420,height=700');if(!w){toast('Allow pop-ups to print');return}
-    w.document.open();w.document.write(fixed);w.document.close();setTimeout(function(){try{w.focus();w.print()}catch(e2){}},300);
-  }
+  /* same printer route as the after-sale receipt: direct to the thermal printer, no print window */
+  const bytes=function(){
+    const cols=mm===58?32:42,out=[];
+    const raw=(...x)=>out.push(...x);
+    const ln=x=>{x=String(x==null?'':x).replace(/[^\x20-\x7E]/g,'?');for(let i=0;i<x.length;i++)out.push(x.charCodeAt(i));out.push(10)};
+    const sep=()=>ln('-'.repeat(cols));
+    const row=(l,v)=>{v=String(v);l=String(l).slice(0,Math.max(1,cols-v.length-1));ln(l+' '.repeat(Math.max(1,cols-l.length-v.length))+v)};
+    raw(27,64,27,97,1,27,69,1,29,33,0x11);ln(String(b.name||'').slice(0,Math.floor(cols/2)));raw(29,33,0,27,69,0);
+    if(b.address)ln(b.address);
+    if(b.phone)ln('Tel: '+b.phone);
+    ln('');raw(27,69,1);ln(title);raw(27,69,0);
+    ln('Date: '+period);
+    if(opt.note)ln(opt.note);
+    ln('Printed: '+today()+' '+nowT);
+    raw(27,97,0);sep();
+    row('Sales made',r.n);row('Items sold',Math.round(items*100)/100);
+    if(disc>0)row('Discounts','-'+kes(disc));
+    sep();raw(27,69,1,29,33,0x01);row('TOTAL SALES',kes(r.total));raw(29,33,0,27,69,0);sep();
+    row('Cash sales',kes(r.cash));row('M-Pesa sales',kes(r.mpesa));row('  - Till',kes(r.till));row('  - Paybill',kes(r.paybill));
+    if(r.other>0)row('Other methods',kes(r.other));
+    sep();
+    if(user.name||user.email)ln('Printed by: '+(user.name||user.email));
+    raw(27,97,1);ln('End of summary');raw(10,10,10,10);
+    const cut=tpCfg().cut||'partial';
+    if(cut==='partial')raw(29,86,66,0);else if(cut==='full')raw(29,86,65,0);else if(cut==='gs0')raw(29,86,0);else if(cut==='esci')raw(27,105);else if(cut==='escm')raw(27,109);
+    return new Uint8Array(out);
+  };
+  return (async function(){
+    try{
+      if(!tpConnected())await tpAuto(false);
+      if(!tpConnected()){toast('No receipt printer connected on this device. Connect it in Settings, then try again.');return}
+      /* if this device prints sale receipts through the Windows driver, the summary does the same */
+      if(TP.sys&&!TP.dev&&!TP.port&&!TP.hid)tpPrintHtml(html);
+      else await tpSend(bytes());
+      toast('🖨 Summary printed');
+    }catch(e){toast('Printer: '+String(tpExplain(e).message||e).slice(0,90))}
+  })();
 }
+/* Summary buttons on the owner and worker dashboards: they print exactly the sales the dashboard is showing */
+let OWNER_SUM=null,WORKER_SUM=null;
+function summaryBtnHtml(id,label){return '<button type="button" id="'+id+'" class="px-5 py-3 rounded-xl border bg-white font-semibold text-sm">🧾 '+label+'</button>'}
+document.addEventListener('click',function(e){
+  const t=e.target&&e.target.closest&&e.target.closest('#ownerSumPrint,#workerSumPrint');
+  if(!t)return;
+  const d=t.id==='ownerSumPrint'?OWNER_SUM:WORKER_SUM;
+  if(d)printDailySummary(biz(),today(),d);
+});
 function secReports(b,a){
   const period=S.repPeriod||'daily';const anchor=S.repDate||today();
   const r=rpRange(period,anchor);

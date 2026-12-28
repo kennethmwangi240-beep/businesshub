@@ -1,5 +1,5 @@
 /* MyBusinessHub offline shell — local assets first, API never cached */
-const CACHE = 'bh-offline-v40';
+const CACHE = 'bh-offline-v43';
 const PRECACHE = [
   '/',
   '/index.html',
