@@ -1,3 +1,15 @@
+## v2.10.0
+- Sidebar: the owner picks which menus always show (button "Choose menus to always show" at the bottom of the menu). All other menus are tucked under a "More menus" list button and open with one tap. Dashboard and Settings always stay, the page you are on is always visible, and the menu search also finds hidden menus. Saved per business; default is everything shown.
+
+## v2.9.1
+- Cart panel widened (about 40% of the screen on desktop and tablet, 430-640 px) so Unit, Quantity and Selling price have room.
+
+## v2.9.0
+- Cart: each item is laid out as Item / Unit (dropdown) / Quantity / Selling price. Selling below the registered price counts the difference as discount automatically (shown per item and in the totals, printed on the receipt); an Extra discount box remains.
+- Fulfillment removed from the cart; every sale is Pickup.
+- Customer phone and transaction code no longer sit in the cart. Pressing Complete sale with M-Pesa opens a page by itself: with Daraja set up it asks for the customer phone (STK push, then the STK code page); without Daraja it asks Till/Paybill and the M-Pesa transaction code, which becomes the receipt number. Cash calculator unchanged.
+- Owner dashboard and worker mini dashboard: sales are classified as Total sales, M-Pesa sales (Till and Paybill) and Cash sales. Workers see today, last 7 days and this month.
+
 ## v2.8.2
 - Login speed: client login now opens the dashboard immediately from the data already on the device and refreshes in the background (it used to wait for a full download of every business first, and then sync twice). Only a brand-new device still waits for its first download.
 - Admin login: the screen opens at once and fills in as data arrives; the six server requests it needed one after another now run at the same time.
