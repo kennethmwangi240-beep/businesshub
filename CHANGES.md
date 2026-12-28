@@ -1,3 +1,12 @@
+## v2.10.3
+- The plan / renew banner now shows only on the owner dashboard (not on other pages, not for workers).
+
+## v2.10.2
+- Reports: new "Daily summary receipt" button prints a receipt-style summary (80mm/58mm like the sales receipt) for the date picked: sales made, items sold, TOTAL SALES, Cash sales, M-Pesa sales with Till and Paybill. Uses the thermal printer if connected, otherwise the print window.
+
+## v2.10.1
+- M-Pesa without Daraja: after choosing Till or Paybill, Complete sale goes straight through. The "No M-Pesa code entered... continue?" confirmation is gone; a typed code is still checked and used as the receipt number, otherwise a system number is used.
+
 ## v2.10.0
 - Sidebar: the owner picks which menus always show (button "Choose menus to always show" at the bottom of the menu). All other menus are tucked under a "More menus" list button and open with one tap. Dashboard and Settings always stay, the page you are on is always visible, and the menu search also finds hidden menus. Saved per business; default is everything shown.
 
