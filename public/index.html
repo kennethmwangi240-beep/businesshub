@@ -1024,6 +1024,29 @@ body.has-bhver #toast{bottom:58px}
 @media print{#bhVer,#bhUpd{display:none!important}}
 </style>
 
+<style id="bhWideCart">
+/* wider cart: about 40% of the screen on desktop / tablets */
+@media (min-width:901px){
+  html body .pos-layout,html body .layout.shop-focus .pos-layout{grid-template-columns:minmax(0,1fr) clamp(430px,38vw,600px)!important;gap:1.25rem!important}
+}
+@media (min-width:1280px){
+  html body .pos-layout,html body .layout.shop-focus .pos-layout{grid-template-columns:minmax(0,1fr) clamp(480px,40vw,640px)!important}
+  .pos-product-grid{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))!important}
+}
+.pos-cart-panel{padding:1.25rem!important}
+</style>
+<style id="bhSbMore">
+.sidebar.sb .sb-more{margin:6px 8px 4px}
+.sidebar.sb .sb-more-btn,.sidebar.sb .sb-custom{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border-radius:10px;font-size:13px;font-weight:600;color:inherit;background:rgba(148,163,184,.16);border:1px dashed rgba(148,163,184,.55);text-align:left;cursor:pointer}
+.sidebar.sb .sb-more-btn:hover,.sidebar.sb .sb-custom:hover{background:rgba(148,163,184,.28)}
+.sidebar.sb .sb-more-btn .sb-text{flex:1}
+.sidebar.sb .sb-more-count{font-size:11px;opacity:.75;background:rgba(148,163,184,.3);border-radius:99px;padding:1px 7px}
+.sidebar.sb .sb-more.open .sb-more-btn{background:rgba(14,165,233,.22);border-style:solid}
+.sidebar.sb .sb-more-panel{display:none;margin-top:6px;padding-left:4px}
+.sidebar.sb .sb-more.open .sb-more-panel,.sidebar.sb .sb-more.search-open .sb-more-panel{display:block}
+.sidebar.sb .sb-more-label{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;opacity:.55;margin:8px 6px 2px}
+.sidebar.sb .sb-custom{margin-top:6px;font-weight:500;font-size:12px;background:transparent;opacity:.85}
+</style>
 <style id="bhOwnerTheme">
 /* owner side: every menu and page has its own active colour (same idea as the worker pages) */
 html body .sidebar.sb .sb-item{border-left:4px solid transparent!important;padding-left:8px!important}
@@ -4334,10 +4357,82 @@ function normalizeProductUnits(b){
   });
 }
 
+/** M-Pesa step shown automatically on Complete sale.
+    Daraja set up  -> asks for the customer phone number (STK push is sent, then the STK code page follows).
+    Daraja not set -> asks Till/Paybill + the M-Pesa transaction code, which becomes the receipt number. */
+function mpesaStep(done){
+  const b=biz()||{};const live=isDarajaLiveConfigured(b.payments||{});
+  const defCh=/paybill/i.test(String((b.payments||{}).transactionType||''))?'Paybill':'Till';
+  const due=kes(cartTotal());
+  const phoneBox='<label class="block text-sm font-medium mb-1 text-left">Customer M-Pesa phone number</label><input id="mpStepPhone" type="tel" inputmode="tel" autocomplete="off" value="'+esc(S._mpPhone||'')+'" class="w-full border-2 border-green-600 rounded-xl px-3 py-3 text-lg" placeholder="0712 345 678"/><p class="text-xs text-slate-500 mt-2 text-left">An STK prompt for '+due+' is sent to this number. Next you will enter the transaction code.</p>';
+  const codeBox='<div class="text-left"><p class="text-sm font-medium mb-1">Customer paid to</p><div class="grid grid-cols-2 gap-2 mb-3"><label class="border rounded-xl p-2.5 text-sm text-center cursor-pointer"><input type="radio" name="mpStepCh" value="Till" '+(defCh==='Till'?'checked':'')+'/> Till number</label><label class="border rounded-xl p-2.5 text-sm text-center cursor-pointer"><input type="radio" name="mpStepCh" value="Paybill" '+(defCh==='Paybill'?'checked':'')+'/> Paybill</label></div>'
+    +'<label class="block text-sm font-medium mb-1">M-Pesa transaction code</label><input id="mpStepCode" autocomplete="off" autocapitalize="characters" value="'+esc(S._mpCode||'')+'" class="w-full border-2 border-green-600 rounded-xl px-3 py-3 text-lg uppercase tracking-wider" placeholder="e.g. SJK3L9XQ2P"/><p class="text-xs text-slate-500 mt-2">This code is printed as the receipt number for this sale.</p></div>';
+  openModal('<div class="text-center py-1"><div class="w-14 h-14 mx-auto rounded-full bg-green-100 flex items-center justify-center text-sm font-bold text-green-700 mb-2">M-PESA</div><h3 class="text-xl font-bold text-green-800">M-Pesa payment</h3><p class="text-2xl font-bold mt-1 mb-3">'+due+'</p>'+(live?phoneBox:codeBox)
+    +'<div class="grid grid-cols-2 gap-2 mt-4"><button type="button" id="mpStepCancel" class="py-2.5 rounded-xl border font-medium">Cancel</button><button type="button" id="mpStepGo" class="py-2.5 rounded-xl text-white font-semibold bg-green-700">'+(live?'Send STK push':'Confirm payment')+'</button></div></div>');
+  const first=document.getElementById(live?'mpStepPhone':'mpStepCode');if(first){first.focus();first.onkeydown=function(e){if(e.key==='Enter'){e.preventDefault();document.getElementById('mpStepGo').click()}}}
+  document.getElementById('mpStepCancel').onclick=closeModal;
+  document.getElementById('mpStepGo').onclick=function(){
+    if(live){
+      const ph=(document.getElementById('mpStepPhone').value||'').trim();
+      if(ph.replace(/\D/g,'').length<9){alert('Enter the customer M-Pesa phone number');return}
+      S._mpPhone=ph;
+    }else{
+      const raw=(document.getElementById('mpStepCode').value||'').trim();
+      if(raw){const v=isValidMpesaCode(raw);if(!v.ok){alert(v.error);return}
+        if(mpesaCodeAlreadyUsed(b,v.code)){alert('This M-Pesa code was already used on a previous sale.');return}
+        S._mpCode=v.code;
+      }else{
+        if(!confirm('No M-Pesa code entered. The receipt will show a system number instead of the M-Pesa code. Continue anyway?'))return;
+        S._mpCode='';
+      }
+      const ch=document.querySelector('input[name="mpStepCh"]:checked');S._mpCh=ch?ch.value:defCh;
+    }
+    closeModal();
+    const set=function(id,v){const el=document.getElementById(id);if(el)el.value=v};
+    set('mpesaPhone',S._mpPhone||'');set('txCode',S._mpCode||'');
+    const r=document.querySelector('input[name="mpesaCh"][value="'+(S._mpCh||defCh)+'"]');if(r)r.checked=true;
+    done();
+  };
+}
+/** Sales classified as: total, M-Pesa (Till / Paybill), cash (+ other methods so the numbers always add up) */
+function mpesaChannelOf(o,b){
+  if(o&&o.mpesaChannel)return /pay/i.test(String(o.mpesaChannel))?'Paybill':'Till';
+  return /paybill/i.test(String(((b||{}).payments||{}).transactionType||''))?'Paybill':'Till';
+}
+function salesSplit(arr,b){
+  const r={total:0,mpesa:0,till:0,paybill:0,cash:0,other:0,n:0};
+  (arr||[]).forEach(function(o){
+    const t=Number(o.total||0);const m=String(o.payMethod||o.method||'');
+    r.total+=t;r.n++;
+    if(/m-?pesa/i.test(m)){r.mpesa+=t;if(mpesaChannelOf(o,b)==='Paybill')r.paybill+=t;else r.till+=t}
+    else if(/cash/i.test(m)||!m)r.cash+=t;
+    else r.other+=t;
+  });
+  ['total','mpesa','till','paybill','cash','other'].forEach(function(k){r[k]=money(r[k])});
+  return r;
+}
+function salesTilesHtml(r,title){
+  return '<div class="rounded-2xl border bg-white p-3"><p class="text-xs font-semibold text-slate-500 mb-2">'+esc(title||'Sales')+'</p><div class="grid grid-cols-1 sm:grid-cols-3 gap-2">'
+   +'<div class="rounded-xl p-3 border bg-gradient-to-br from-emerald-50 to-white border-emerald-100"><p class="text-xs text-emerald-800">Total sales</p><p class="text-xl font-bold text-emerald-900">'+kes(r.total)+'</p><p class="text-[11px] text-emerald-700">'+r.n+' sale'+(r.n===1?'':'s')+(r.other>0?' · incl. other methods '+kes(r.other):'')+'</p></div>'
+   +'<div class="rounded-xl p-3 border bg-gradient-to-br from-green-50 to-white border-green-200"><p class="text-xs text-green-800">M-Pesa sales</p><p class="text-xl font-bold text-green-900">'+kes(r.mpesa)+'</p><p class="text-[11px] text-green-800">Till '+kes(r.till)+' · Paybill '+kes(r.paybill)+'</p></div>'
+   +'<div class="rounded-xl p-3 border bg-gradient-to-br from-amber-50 to-white border-amber-200"><p class="text-xs text-amber-800">Cash sales</p><p class="text-xl font-bold text-amber-900">'+kes(r.cash)+'</p></div>'
+   +'</div></div>';
+}
+function discSummaryHtml(){const pd=cartPriceDiscount(),md=Math.max(0,cartDiscountAmt()-pd);return 'Subtotal '+kes(cartSubtotal())+(pd>0?' − <span class="text-amber-700">price discount '+kes(pd)+'</span>':'')+(md>0?' − discount '+kes(md):'')+' → <b>'+kes(cartTotal())+'</b>'}
 function cartCount(){const b=biz();return ((b&&b.cart)||[]).reduce((s,c)=>s+(c.qty||0),0)}
-function cartSubtotal(){const b=biz();let t=0;((b&&b.cart)||[]).forEach(c=>{const p=(b.products||[]).find(x=>x.id===c.id);t+=cartLineTotal(c,p)});return money(t)}
-/** Discount is a shilling amount taken off the cart subtotal (never more than the subtotal) */
-function cartDiscountAmt(){const sub=cartSubtotal();return money(Math.min(sub,Math.max(0,Number(S.cartDiscount||0))))}
+/** Registered (list) value of one cart line at the chosen unit and quantity */
+function cartLineRegistered(c,p){
+  const prod=p||((biz()||{}).products||[]).find(x=>x.id===c.id);
+  if(prod)return calcCartPricing(prod,c.unit||prod.unit||'pc',c.qty).lineTotal;
+  return money((Number(c.price)||0)*(Number(c.qty)||0));
+}
+/** Selling below the registered price: the difference is taken as discount (selling above never adds a discount) */
+function cartLineDiscount(c,p){return money(Math.max(0,cartLineRegistered(c,p)-cartLineTotal(c,p)))}
+/** Subtotal = value at registered prices (lines sold above registered keep their higher price) */
+function cartSubtotal(){const b=biz();let t=0;((b&&b.cart)||[]).forEach(c=>{const p=(b.products||[]).find(x=>x.id===c.id);t+=Math.max(cartLineRegistered(c,p),cartLineTotal(c,p))});return money(t)}
+function cartPriceDiscount(){const b=biz();let t=0;((b&&b.cart)||[]).forEach(c=>{const p=(b.products||[]).find(x=>x.id===c.id);t+=cartLineDiscount(c,p)});return money(t)}
+/** Total discount = lower selling prices + any extra discount typed in the Discount box (never more than the subtotal) */
+function cartDiscountAmt(){const sub=cartSubtotal();return money(Math.min(sub,cartPriceDiscount()+Math.max(0,Number(S.cartDiscount||0))))}
 function cartTotal(){return money(cartSubtotal()-cartDiscountAmt())}
 function go(v){
   try{if(S.view&&S.view!==v)S.prevView=S.view}catch(e){}
@@ -5249,10 +5344,12 @@ function viewWorkerApp(){
         <h2 class="text-xl font-bold mt-1">${esc(w.firstName||w.name||'')} ${esc(w.lastName||'')}</h2>
         <p class="text-sm mt-1 text-slate-300">${esc(b.name)} · ${esc(w.role||'cashier')}</p>
       </div>
+      ${salesTilesHtml(salesSplit(todaySales,b),'My sales today')}
+      <div class="grid md:grid-cols-2 gap-3">
+        ${salesTilesHtml(salesSplit(weekSales,b),'My sales - last 7 days')}
+        ${salesTilesHtml(salesSplit(monthSales,b),'My sales - this month')}
+      </div>
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div class="rounded-2xl border p-4 bg-emerald-50"><p class="text-xs">Own sales today</p><p class="text-lg font-bold">${kes(sum(todaySales))}</p></div>
-        <div class="rounded-2xl border p-4 bg-sky-50"><p class="text-xs">This week</p><p class="text-lg font-bold">${kes(sum(weekSales))}</p></div>
-        <div class="rounded-2xl border p-4 bg-violet-50"><p class="text-xs">This month</p><p class="text-lg font-bold">${kes(sum(monthSales))}</p></div>
         <div class="rounded-2xl border p-4 bg-amber-50"><p class="text-xs">Current shift</p><p class="text-lg font-bold">${shift?'OPEN':'Closed'}</p><p class="text-xs">${shift?esc(shift.openedBy||''):'—'}</p></div>
       </div>
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -5345,19 +5442,38 @@ function ownerSidebar(b,accent,user,bizSwitch){
     {id:'manage',label:'Manage',items:[['ai','AI assistant','bolt'],['help','User guide','book'],['settings','Settings','gear']]}
   ];
   let collapsed=[];try{collapsed=JSON.parse(localStorage.getItem('bh_sb_collapsed')||'[]')||[]}catch(e){}
+  /* owner-chosen menus that always show; the rest sit under "More menus" (undefined = everything shows) */
+  window._bhMenuDefs=groups.map(g=>({label:g.label||'Main',items:g.items.map(it=>[it[0],it[1]])}));
+  const pinnedSet=Array.isArray(b.sidebarPinned)?new Set(b.sidebarPinned):null;
+  const ALWAYS=['dashboard','settings'];
+  const isPinned=k=>!pinnedSet||pinnedSet.has(k)||ALWAYS.indexOf(k)>=0||k===active;
+  const itemHtml=it=>{
+    const n=Number(it[3])||0;
+    const badge=n>0?`<span class="sb-badge ${it[4]||''}">${n>99?'99+':n}</span>`:'';
+    return `<button type="button" class="sb-item ${active===it[0]?'active':''}" data-nav="${it[0]}" style="--c:${ownerMenuColor(it[0])}" ${active===it[0]?'aria-current="page"':''}>${sbIcon(it[2])}<span class="sb-text">${esc(it[1])}</span>${badge}</button>`;
+  };
+  const moreGroups=[];
   const groupsHtml=groups.map(g=>{
-    const hasActive=g.items.some(it=>it[0]===active);
-    const items=g.items.map(it=>{
-      const n=Number(it[3])||0;
-      const badge=n>0?`<span class="sb-badge ${it[4]||''}">${n>99?'99+':n}</span>`:'';
-      return `<button type="button" class="sb-item ${active===it[0]?'active':''}" data-nav="${it[0]}" style="--c:${ownerMenuColor(it[0])}" ${active===it[0]?'aria-current="page"':''}>${sbIcon(it[2])}<span class="sb-text">${esc(it[1])}</span>${badge}</button>`;
-    }).join('');
+    const hidden=g.items.filter(it=>!isPinned(it[0]));
+    if(hidden.length)moreGroups.push({label:g.label||'Main',html:hidden.map(itemHtml).join(''),n:hidden.reduce((s,it)=>s+(Number(it[3])||0),0)});
+    const shown=g.items.filter(it=>isPinned(it[0]));
+    if(!shown.length)return '';
+    const hasActive=shown.some(it=>it[0]===active);
+    const items=shown.map(itemHtml).join('');
     if(!g.label)return `<div class="sb-group" data-gid="${g.id}"><div class="sb-items" style="margin-top:4px">${items}</div></div>`;
     const isCollapsed=collapsed.includes(g.id)&&!hasActive;
     return `<div class="sb-group ${isCollapsed?'collapsed':''}" data-gid="${g.id}">
       <button type="button" class="sb-label" data-sb-group="${g.id}" aria-expanded="${isCollapsed?'false':'true'}"><span>${esc(g.label)}</span>${sbIcon('chev')}</button>
       <div class="sb-items">${items}</div></div>`;
   }).join('');
+  let moreOpen=false;try{moreOpen=localStorage.getItem('bh_sb_more')==='1'}catch(e){}
+  const hiddenCount=moreGroups.reduce((n,g)=>n+(g.html.match(/class="sb-item/g)||[]).length,0);
+  const moreBadge=moreGroups.reduce((n,g)=>n+g.n,0);
+  const moreHtml=`<div class="sb-more ${moreOpen?'open':''}" id="sbMore">
+      ${hiddenCount?`<button type="button" class="sb-more-btn" id="sbMoreBtn" aria-expanded="${moreOpen?'true':'false'}" title="Show the other menus"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg><span class="sb-text">More menus</span>${moreBadge>0?`<span class="sb-badge warn">${moreBadge>99?'99+':moreBadge}</span>`:''}<span class="sb-more-count">${hiddenCount}</span></button>
+      <div class="sb-more-panel">${moreGroups.map(g=>`<p class="sb-more-label">${esc(g.label)}</p>${g.html}`).join('')}</div>`:''}
+      <button type="button" class="sb-custom" id="sbCustomize" title="Choose which menus always show"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg><span>Choose menus to always show</span></button>
+    </div>`;
   const uname=(user&&(user.name||user.email))||'Owner';
   return `<aside class="sidebar sb" id="appSidebar">
     <div class="sb-brand">
@@ -5369,7 +5485,7 @@ function ownerSidebar(b,accent,user,bizSwitch){
       <button type="button" id="newBizBtn" style="${myBusinesses().length>1?'':'margin-top:0'}">+ New business</button>
     </div>
     <div class="sb-search no-print"><input type="search" id="sbFilter" placeholder="Search menu…" autocomplete="off" aria-label="Search menu"/></div>
-    <nav class="sb-scroll" aria-label="Main menu">${groupsHtml}</nav>
+    <nav class="sb-scroll" aria-label="Main menu">${groupsHtml}${moreHtml}</nav>
     <div class="sb-foot">
       <div class="sb-user">
         <div class="sb-avatar">${esc(initials(uname))}</div>
@@ -5820,8 +5936,8 @@ function secDash(b,a){
       <div><label class="text-xs text-slate-500">Payment</label><select id="dashPay" class="border rounded-lg px-2 py-1.5 block"><option value="all">All</option>${PAY_METHODS.map(m=>`<option value="${m}" ${pay===m?'selected':''}>${m}</option>`).join('')}</select></div>
       <button type="button" id="dashApply" class="px-3 py-1.5 rounded-lg text-white text-sm font-medium" style="background:${a}">Apply</button>
     </div>
+    ${salesTilesHtml(salesSplit(orders,b),'Sales for the selected period')}
     <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-      <div class="rounded-2xl p-4 border bg-gradient-to-br from-emerald-50 to-white border-emerald-100"><p class="text-xs text-emerald-800">Total sales</p><p class="text-xl font-bold text-emerald-900">${kes(sales)}</p></div>
       <div class="rounded-2xl p-4 border bg-gradient-to-br from-sky-50 to-white border-sky-100"><p class="text-xs text-sky-800">Total income</p><p class="text-xl font-bold text-sky-900">${kes(totalIncome)}</p></div>
       <div class="rounded-2xl p-4 border bg-gradient-to-br from-rose-50 to-white border-rose-100"><p class="text-xs text-rose-800">Total expenses</p><p class="text-xl font-bold text-rose-900">${kes(expenses)}</p></div>
       <div class="rounded-2xl p-4 border bg-gradient-to-br from-violet-50 to-white border-violet-100"><p class="text-xs text-violet-800">Net profit</p><p class="text-xl font-bold text-violet-900">${kes(netProfit)}</p></div>
@@ -5968,27 +6084,31 @@ function secShop(b,a){
       const cpr=calcCartPricing(p,c.unit||'pc',c.qty);
       const unitWarn=(!cpr.ok&&p.id)?`<p class="text-xs text-red-600 font-medium">⚠ No pack size set for ${esc(unitSuffix(c.unit||'pc'))} — set Pack size in Products to convert the price.</p>`:'';
       const listHint=packQ>1?`${kes(c.listPrice||p.price)} (${packQ}${unitSuffix(packU)}) per ${unitSuffix(listU)}`:`${kes(c.listPrice||p.price)} ${pricePerLabel(listU)}`;
-      return `<div class="flex flex-col gap-2 py-3 border-b border-slate-100">
-      <div class="min-w-0"><p class="text-sm font-medium truncate">${esc(c.name)}</p>
-        <p class="text-xs text-slate-500">Registered: ${listHint}</p>
-        <p class="text-xs text-teal-800 font-medium">Selling at ${kes(c.price)} ${pricePerLabel(c.unit||'pc')}${customPriceOf(c)!=null?' <span class="text-amber-700">(price changed)</span>':''} · line total ${kes(c.lineTotal!=null?c.lineTotal:(c.price||0)*(c.qty||0))}</p>${unitWarn}
-        ${p.id?`<p class="text-xs text-slate-500">In stock: ${esc(stockLabel(p))}${stockNeeded(p,c.unit||'pc',c.qty)>0?` → after this sale: <b>${esc(stockLabel(Object.assign({},p,{stock:Math.max(0,(Number(p.stock)||0)-stockNeeded(p,c.unit||'pc',c.qty))})))}</b>`:''}</p>`:''}
+      const lineDisc=cartLineDiscount(c,p);
+      const sellTot=c.lineTotal!=null?c.lineTotal:(c.price||0)*(c.qty||0);
+      return `<div class="py-3 border-b border-slate-100">
+      <div class="flex items-start gap-2">
+        <div class="min-w-0 flex-1"><p class="text-sm font-semibold leading-tight">${esc(c.name)}</p>
+          <p class="text-[11px] text-slate-500">Registered ${listHint}${p.id?` · In stock ${esc(stockLabel(p))}`:''}</p>${unitWarn}</div>
+        <button type="button" data-cdel="${c.id}" class="shrink-0 w-7 h-7 rounded-lg border border-red-200 text-red-600 text-sm font-semibold" title="Remove this item from the cart" aria-label="Remove">✕</button>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <label class="text-xs text-slate-500 shrink-0">Unit</label>
-        <select data-cunit="${c.id}" class="text-sm border-2 border-teal-600 rounded-xl px-2 py-1.5 bg-white font-medium min-w-[120px]" title="Select sell unit">
-          ${(p.id?sellUnitOptions(p):UNIT_OPTIONS).map(u=>`<option value="${u.id}" ${(c.unit||'pc')===u.id?'selected':''}>${esc(u.label)}</option>`).join('')}
-        </select>
-        <label class="text-xs text-slate-500 shrink-0">Qty</label>
-        <button type="button" data-dec="${c.id}" class="w-8 h-8 rounded-lg border">−</button>
-        <input type="number" data-cqty="${c.id}" value="${c.qty}" step="${unitStep(c.unit||'pc')}" inputmode="decimal" min="0" class="w-20 text-center text-sm font-semibold border rounded-lg py-1.5"/>
-        <button type="button" data-inc="${c.id}" class="w-8 h-8 rounded-lg border">+</button>
-        <button type="button" data-cdel="${c.id}" class="ml-auto px-2 h-8 rounded-lg border border-red-200 text-red-600 text-xs font-semibold" title="Remove this item from the cart">✕ Remove</button>
+      <div class="grid grid-cols-[minmax(0,1.15fr)_minmax(0,1.25fr)_minmax(0,1fr)] gap-2 mt-2 items-end">
+        <div><label class="block text-[11px] text-slate-500 mb-0.5">Unit</label>
+          <select data-cunit="${c.id}" class="w-full text-sm border-2 border-teal-600 rounded-lg px-1 py-1.5 bg-white font-medium" title="Scroll and choose the unit to sell in">
+            ${(p.id?sellUnitOptions(p):UNIT_OPTIONS).map(u=>`<option value="${u.id}" ${(c.unit||'pc')===u.id?'selected':''}>${esc(String(u.label).replace(/\s*\(.*\)\s*$/,''))}</option>`).join('')}
+          </select></div>
+        <div><label class="block text-[11px] text-slate-500 mb-0.5">Quantity</label>
+          <div class="flex items-center gap-1">
+            <button type="button" data-dec="${c.id}" class="w-7 h-8 shrink-0 rounded-lg border" aria-label="Less">−</button>
+            <input type="number" data-cqty="${c.id}" value="${c.qty}" step="${unitStep(c.unit||'pc')}" inputmode="decimal" min="0" class="w-full min-w-0 text-center text-sm font-semibold border rounded-lg py-1.5"/>
+            <button type="button" data-inc="${c.id}" class="w-7 h-8 shrink-0 rounded-lg border" aria-label="More">+</button>
+          </div></div>
+        <div><label class="block text-[11px] text-slate-500 mb-0.5" title="Price for one ${esc(unitSuffix(c.unit||'pc'))}">Selling price</label>
+          <input type="number" data-cprice="${c.id}" min="0" step="any" value="${c.price}" class="w-full min-w-0 text-sm font-semibold border rounded-lg px-2 py-1.5 ${lineDisc>0?'border-amber-400 bg-amber-50':''}" title="Selling below the registered price counts the difference as discount"/></div>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <label class="text-xs text-slate-500 shrink-0">Sell price (KES ${esc(pricePerLabel(c.unit||'pc'))})</label>
-        <input type="number" data-cprice="${c.id}" min="0" step="any" value="${c.price}" class="w-28 text-sm font-semibold border rounded-lg px-2 py-1.5" title="Change to sell at a different price than registered"/>
-        ${customPriceOf(c)!=null?`<button type="button" data-cprice-reset="${c.id}" class="text-xs text-teal-700 underline">Use registered price</button>`:''}
+      <div class="flex flex-wrap items-center justify-between gap-1 mt-1.5 text-xs">
+        <span class="${lineDisc>0?'text-amber-700 font-medium':'text-slate-400'}">${lineDisc>0?'Discount '+kes(lineDisc):'No discount'}${customPriceOf(c)!=null?` · <button type="button" data-cprice-reset="${c.id}" class="text-teal-700 underline">registered price</button>`:''}</span>
+        <span class="font-bold text-teal-800">${kes(sellTot)}</span>
       </div></div>`}).join('');
   const payOpts=PAY_METHODS.map(m=>`<button type="button" data-pay="${m}" class="pay-opt ${S.payMethod===m?'on':''}">${m}</button>`).join('');
   const shiftOpen=currentShift(b);
@@ -6015,9 +6135,9 @@ function secShop(b,a){
         <div class="grid grid-cols-2 gap-2">${payOpts}</div>
       ${shiftWarn||''}
       <div class="mt-2 flex items-center gap-2 text-sm">
-        <label class="text-xs text-slate-500">Discount (KES)</label>
-        <input id="cartDiscount" type="number" min="0" max="${sub}" step="any" value="${disc||''}" placeholder="0" class="w-24 border rounded-lg px-2 py-1"/>
-        <span class="text-xs text-slate-500" id="discSummary">Subtotal ${kes(sub)} → <b>${kes(tot)}</b></span>
+        <label class="text-xs text-slate-500">Extra discount (KES)</label>
+        <input id="cartDiscount" type="number" min="0" max="${Math.max(0,sub-cartPriceDiscount())}" step="any" value="${disc||''}" placeholder="0" class="w-24 border rounded-lg px-2 py-1"/>
+        <span class="text-xs text-slate-500" id="discSummary">${discSummaryHtml()}</span>
       </div>
       <div class="mt-2 p-3 rounded-xl border bg-slate-50">
         <label class="text-xs font-medium text-slate-600">Barcode scan</label>
@@ -6037,20 +6157,12 @@ function secShop(b,a){
         </select>
       </div>
       </div>
-      <div>
-        <label class="block text-sm font-medium mb-1">Fulfillment</label>
-        <div class="flex gap-2">
-          <label class="flex-1 border rounded-xl px-3 py-2 text-sm"><input type="radio" name="fulfill" value="pickup" checked class="mr-1"/> Pickup</label>
-          <label class="flex-1 border rounded-xl px-3 py-2 text-sm"><input type="radio" name="fulfill" value="delivery" class="mr-1"/> Delivery</label>
-        </div>
-        <input id="delivAddr" class="w-full border rounded-xl px-3 py-2 mt-2 text-sm hidden" placeholder="Delivery address"/>
+      <input type="radio" name="fulfill" value="pickup" checked class="hidden" aria-hidden="true"/>
+      <div class="hidden" aria-hidden="true">
+        <input id="mpesaPhone" value="${esc(S._mpPhone||'')}"/><input id="txCode" value="${esc(S._mpCode||'')}"/>
+        <input type="radio" name="mpesaCh" value="Till" ${S._mpCh==='Paybill'||(!S._mpCh&&/paybill/i.test(String(((biz()||{}).payments||{}).transactionType||'')))?'':'checked'}/><input type="radio" name="mpesaCh" value="Paybill" ${S._mpCh==='Paybill'||(!S._mpCh&&/paybill/i.test(String(((biz()||{}).payments||{}).transactionType||'')))?'checked':''}/>
       </div>
-      <div><label class="block text-sm font-medium mb-1">Customer phone</label>
-        <input id="mpesaPhone" class="w-full border rounded-xl px-3 py-2.5" placeholder="0712 345 678"/></div>
-      <div><label class="block text-sm font-medium mb-1">Transaction / receipt code</label>
-        <input id="txCode" class="w-full border rounded-xl px-3 py-2.5" placeholder="${S.payMethod==='M-Pesa'&&!isDarajaLiveConfigured((biz()||{}).payments||{})?'M-Pesa code (optional)':'M-Pesa code or receipt no.'}"/></div>
-      <div id="mpesaChBox" class="${S.payMethod==='M-Pesa'&&!isDarajaLiveConfigured((biz()||{}).payments||{})?'':'hidden'}"><label class="block text-sm font-medium mb-1">M-Pesa paid to</label>
-        <div class="flex gap-2"><label class="flex-1 border rounded-xl px-3 py-2 text-sm"><input type="radio" name="mpesaCh" value="Till" ${/paybill/i.test(String(((biz()||{}).payments||{}).transactionType||''))?'':'checked'} class="mr-1"/> Till number</label><label class="flex-1 border rounded-xl px-3 py-2 text-sm"><input type="radio" name="mpesaCh" value="Paybill" ${/paybill/i.test(String(((biz()||{}).payments||{}).transactionType||''))?'checked':''} class="mr-1"/> Paybill</label></div></div>
+      ${S.payMethod==='M-Pesa'?`<p class="text-xs rounded-xl bg-green-50 border border-green-200 text-green-900 p-2">${isDarajaLiveConfigured((biz()||{}).payments||{})?'When you press Complete sale, a page opens for the customer phone number and the M-Pesa STK code.':'When you press Complete sale, enter the M-Pesa transaction code (Till or Paybill) - it becomes the receipt number.'}</p>`:''}
       <div id="cashCalc" class="${S.payMethod==='Cash'?'':'hidden'} mt-3 p-3 rounded-xl border bg-slate-50 space-y-2">
         <p class="text-sm font-semibold text-slate-700">Cash calculator</p>
         <div class="flex justify-between text-sm"><span>Total due</span><span class="font-bold" id="cashDue">${kes(cartTotal())}</span></div>
@@ -9127,11 +9239,46 @@ function bind(){
       }
     });
   }
+  if(!window.bhSbMoreInit){
+    window.bhSbMoreInit=true;
+    document.addEventListener('click',function(ev){
+      const t=ev.target&&ev.target.closest&&ev.target.closest('#sbMoreBtn,#sbCustomize');if(!t)return;
+      ev.preventDefault();
+      if(t.id==='sbMoreBtn'){
+        const m=document.getElementById('sbMore');if(!m)return;
+        m.classList.toggle('open');const o=m.classList.contains('open');
+        t.setAttribute('aria-expanded',o?'true':'false');
+        try{localStorage.setItem('bh_sb_more',o?'1':'0')}catch(e){}
+        return;
+      }
+      const b=biz();if(!b)return;
+      const defs=window._bhMenuDefs||[];
+      const set=Array.isArray(b.sidebarPinned)?new Set(b.sidebarPinned):null;
+      const ALWAYS=['dashboard','settings'];
+      const html='<div class="py-1"><h3 class="text-lg font-bold">Menus to always show</h3><p class="text-xs text-slate-500 mt-1 mb-3">Ticked menus stay in the sidebar. The rest are tucked under <b>More menus</b> (the list button). Dashboard and Settings always stay.</p>'
+        +'<div class="max-h-[55vh] overflow-y-auto pr-1 space-y-3">'
+        +defs.map(function(g){return '<div><p class="text-[11px] font-semibold uppercase tracking-wide text-slate-400 mb-1">'+esc(g.label)+'</p><div class="grid grid-cols-2 gap-1.5">'
+          +g.items.map(function(it){const on=ALWAYS.indexOf(it[0])>=0||!set||set.has(it[0]);const lock=ALWAYS.indexOf(it[0])>=0;
+            return '<label class="flex items-center gap-2 border rounded-xl px-2.5 py-2 text-sm '+(lock?'bg-slate-50':'cursor-pointer')+'"><input type="checkbox" data-pin="'+it[0]+'" '+(on?'checked':'')+' '+(lock?'disabled':'')+'/> <span style="color:'+ownerMenuColor(it[0])+'">●</span> '+esc(it[1])+'</label>'}).join('')
+          +'</div></div>'}).join('')
+        +'</div><div class="grid grid-cols-3 gap-2 mt-4"><button type="button" id="pinAll" class="py-2.5 rounded-xl border text-sm font-medium">Show all</button><button type="button" id="pinCancel" class="py-2.5 rounded-xl border text-sm font-medium">Cancel</button><button type="button" id="pinSave" class="py-2.5 rounded-xl text-white text-sm font-semibold" style="background:'+S.accent()+'">Save</button></div></div>';
+      openModal(html);
+      document.getElementById('pinCancel').onclick=closeModal;
+      document.getElementById('pinAll').onclick=function(){document.querySelectorAll('[data-pin]').forEach(function(c){c.checked=true})};
+      document.getElementById('pinSave').onclick=function(){
+        const keys=[].slice.call(document.querySelectorAll('[data-pin]')).filter(function(c){return c.checked}).map(function(c){return c.getAttribute('data-pin')});
+        const total=document.querySelectorAll('[data-pin]').length;
+        const bb=biz();bb.sidebarPinned=keys.length>=total?null:keys;saveBiz(bb);
+        closeModal();render();toast(keys.length>=total?'All menus shown':'Menu saved - other menus are under "More menus"');
+      };
+    });
+  }
   if(!window.bhSbFilter){
     window.bhSbFilter=true;
     document.addEventListener('input',function(ev){
       const f=ev.target&&ev.target.closest&&ev.target.closest('#sbFilter');if(!f)return;
       const q=f.value.trim().toLowerCase();
+      document.querySelectorAll('.sidebar.sb .sb-more').forEach(function(m){m.classList.toggle('search-open',!!q)});
       document.querySelectorAll('.sidebar.sb .sb-item').forEach(function(it){it.classList.toggle('sb-hide',!!q&&it.textContent.toLowerCase().indexOf(q)<0)});
       document.querySelectorAll('.sidebar.sb .sb-group').forEach(function(g){
         const any=[].slice.call(g.querySelectorAll('.sb-item')).some(function(i){return !i.classList.contains('sb-hide')});
@@ -9297,9 +9444,9 @@ const requireWorkerSalePw=document.getElementById('requireWorkerSalePw');
       const t=kes(cartTotal());
       const a=document.getElementById('cartTotalTop');if(a)a.textContent=t;
       const c=document.getElementById('cashDue');if(c)c.textContent=t;
-      const d=document.getElementById('discSummary');if(d)d.innerHTML='Subtotal '+kes(cartSubtotal())+' → <b>'+t+'</b>';
+      const d=document.getElementById('discSummary');if(d)d.innerHTML=discSummaryHtml();
     };
-    cartDiscount.onchange=()=>{S.cartDiscount=cartDiscountAmt();safeRender()};
+    cartDiscount.onchange=()=>{S.cartDiscount=Math.min(Math.max(0,Number(S.cartDiscount)||0),Math.max(0,cartSubtotal()-cartPriceDiscount()));safeRender()};
   }
   tpUI();scanStatUI();scdUI();
   const sdH=document.getElementById('scdHid');if(sdH)sdH.onclick=()=>scdConnectHid().catch(e=>{if(!/No device selected|cancel/i.test(String(e&&e.message)))alert('Scanner: '+(e&&e.message||e))});
@@ -10151,7 +10298,7 @@ render();
     if(!b.orders)b.orders=[];
     // local idempotency: never push the same envelope twice
     if(!b.orders.some(function(o){return o&&(o.id===order.id||(order.idempotencyKey&&o.idempotencyKey===order.idempotencyKey))}))b.orders.push(order);
-    b.cart=[];S.cartDiscount=0;saveBiz(b);if(!navigator.onLine){enqueueOfflineSale(Object.assign({},order),b.id);}pushAudit('sale',order.number,{ref:order.number,pub:(items.length+' item'+(items.length===1?'':'s')+' · '+payMethod.toLowerCase()),deviceId:order.deviceId,deviceSeq:order.deviceSeq});return order;
+    b.cart=[];S.cartDiscount=0;S._mpPhone='';S._mpCode='';S._mpCh=null;saveBiz(b);if(!navigator.onLine){enqueueOfflineSale(Object.assign({},order),b.id);}pushAudit('sale',order.number,{ref:order.number,pub:(items.length+' item'+(items.length===1?'':'s')+' · '+payMethod.toLowerCase()),deviceId:order.deviceId,deviceSeq:order.deviceSeq});return order;
   }
 
   
@@ -10179,6 +10326,11 @@ render();
   if(complete)complete.onclick=()=>{
     const b0=biz();
     if(b0&&b0.requireShiftForSale){const cw0=(typeof isWorkerMode==='function'&&isWorkerMode())?currentWorker():null;if(!currentShift(b0,cw0&&cw0.worker?cw0.worker.id:null)){alert('Start your shift before selling (Shifts menu)');return}}
+    if(S.payMethod==='M-Pesa'&&!S._mpStepOk){
+      /* page opens by itself: phone number (Daraja) or M-Pesa code (no Daraja) */
+      mpesaStep(function(){S._mpStepOk=true;try{complete.onclick()}finally{S._mpStepOk=false}});
+      return;
+    }
     const phone=(document.getElementById('mpesaPhone')||{}).value||'';
     if(S.payMethod==='M-Pesa'&&isDarajaLiveConfigured((biz()&&biz().payments)||{})&&phone.replace(/\s/g,'').length<9){alert('Enter customer M-Pesa number for STK');return}
     if(S.payMethod==='Cash'){
