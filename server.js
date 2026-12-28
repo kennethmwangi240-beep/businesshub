@@ -378,17 +378,28 @@ function applyNewOrderStock(products, newOrders, conflicts, now) {
   return products;
 }
 
-function mergeCotmConflicts(existing, incoming) {
+/** Identifies the same problem across merges (a duplicate-payment id can differ depending on which sale is read first). */
+function cotmConflictSig(c) {
+  const refs = (c.refs || []).slice().sort().join(',');
+  if (c.type === 'duplicate_payment_ref') return ['dup', refs, ...[String(c.orderNumber), String(c.otherOrder)].sort()].join('|');
+  if (c.type === 'payment_ref_mismatch') return ['mis', refs, c.orderKey].join('|');
+  return String(c.id);
+}
+
+/** Union of conflicts. Once a person resolves one it stays resolved, however often it is detected again. */
+function mergeCotmConflicts(existing, detected, fromDevice) {
   const m = new Map();
-  [...(existing || []), ...(incoming || [])].forEach((c) => {
+  const add = (c) => {
     if (!c || !c.id) return;
-    if (m.has(c.id)) {
-      const prev = m.get(c.id);
-      // resolved stays resolved unless re-opened
-      if (prev.status === 'resolved' && c.status !== 'open') m.set(c.id, prev);
-      else m.set(c.id, { ...prev, ...c });
-    } else m.set(c.id, c);
-  });
+    const k = cotmConflictSig(c);
+    const prev = m.get(k);
+    if (!prev) m.set(k, c);
+    else if (prev.status !== 'resolved' && c.status === 'resolved') m.set(k, { ...prev, status: 'resolved', resolvedAt: c.resolvedAt, resolvedBy: c.resolvedBy });
+  };
+  (existing || []).forEach(add);
+  (detected || []).forEach(add);
+  // from the device only the "resolved" mark is accepted
+  (fromDevice || []).forEach((c) => { if (c && c.status === 'resolved' && m.has(cotmConflictSig(c))) add(c); });
   return [...m.values()]
     .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))
     .slice(0, COTM_CONFLICT_MAX);
@@ -1458,7 +1469,7 @@ async function handleApi(req, res, pathname) {
                 delete nb.stockAdj;
               }
             }
-            const allConflicts = mergeCotmConflicts(b.cotmConflicts, [...(merged.conflicts || []), ...stockConflicts]);
+            const allConflicts = mergeCotmConflicts(b.cotmConflicts, [...(merged.conflicts || []), ...stockConflicts], body.cotmConflicts);
             nb.cotmConflicts = allConflicts;
             nb.cotmLastMerge = {
               at: nowIso,

@@ -1,3 +1,13 @@
+## v2.10.6
+- Owner dashboard: removed Recent invoices. Low stock and expiry is now a table (Item, Pack size / unit, Status).
+
+## v2.10.5
+- Sync conflicts marked resolved now stay resolved (redeploy server.js as well as the app).
+
+## v2.10.4
+- Owner and worker dashboards: new button to print the sales summary receipt.
+- The summary (dashboards and Reports) now prints the same way as the after-sale receipt: straight to the thermal printer, without the Windows print window (unless "Print via Windows printer" is the chosen printer).
+
 ## v2.10.3
 - The plan / renew banner now shows only on the owner dashboard (not on other pages, not for workers).
 
