@@ -4366,7 +4366,7 @@ function mpesaStep(done){
   const due=kes(cartTotal());
   const phoneBox='<label class="block text-sm font-medium mb-1 text-left">Customer M-Pesa phone number</label><input id="mpStepPhone" type="tel" inputmode="tel" autocomplete="off" value="'+esc(S._mpPhone||'')+'" class="w-full border-2 border-green-600 rounded-xl px-3 py-3 text-lg" placeholder="0712 345 678"/><p class="text-xs text-slate-500 mt-2 text-left">An STK prompt for '+due+' is sent to this number. Next you will enter the transaction code.</p>';
   const codeBox='<div class="text-left"><p class="text-sm font-medium mb-1">Customer paid to</p><div class="grid grid-cols-2 gap-2 mb-3"><label class="border rounded-xl p-2.5 text-sm text-center cursor-pointer"><input type="radio" name="mpStepCh" value="Till" '+(defCh==='Till'?'checked':'')+'/> Till number</label><label class="border rounded-xl p-2.5 text-sm text-center cursor-pointer"><input type="radio" name="mpStepCh" value="Paybill" '+(defCh==='Paybill'?'checked':'')+'/> Paybill</label></div>'
-    +'<label class="block text-sm font-medium mb-1">M-Pesa transaction code</label><input id="mpStepCode" autocomplete="off" autocapitalize="characters" value="'+esc(S._mpCode||'')+'" class="w-full border-2 border-green-600 rounded-xl px-3 py-3 text-lg uppercase tracking-wider" placeholder="e.g. SJK3L9XQ2P"/><p class="text-xs text-slate-500 mt-2">This code is printed as the receipt number for this sale.</p></div>';
+    +'<label class="block text-sm font-medium mb-1">M-Pesa transaction code <span class="text-slate-400 font-normal">(optional - the sale completes without it)</span></label><input id="mpStepCode" autocomplete="off" autocapitalize="characters" value="'+esc(S._mpCode||'')+'" class="w-full border-2 border-green-600 rounded-xl px-3 py-3 text-lg uppercase tracking-wider" placeholder="e.g. SJK3L9XQ2P"/><p class="text-xs text-slate-500 mt-2">This code is printed as the receipt number for this sale.</p></div>';
   openModal('<div class="text-center py-1"><div class="w-14 h-14 mx-auto rounded-full bg-green-100 flex items-center justify-center text-sm font-bold text-green-700 mb-2">M-PESA</div><h3 class="text-xl font-bold text-green-800">M-Pesa payment</h3><p class="text-2xl font-bold mt-1 mb-3">'+due+'</p>'+(live?phoneBox:codeBox)
     +'<div class="grid grid-cols-2 gap-2 mt-4"><button type="button" id="mpStepCancel" class="py-2.5 rounded-xl border font-medium">Cancel</button><button type="button" id="mpStepGo" class="py-2.5 rounded-xl text-white font-semibold bg-green-700">'+(live?'Send STK push':'Confirm payment')+'</button></div></div>');
   const first=document.getElementById(live?'mpStepPhone':'mpStepCode');if(first){first.focus();first.onkeydown=function(e){if(e.key==='Enter'){e.preventDefault();document.getElementById('mpStepGo').click()}}}
@@ -4382,7 +4382,6 @@ function mpesaStep(done){
         if(mpesaCodeAlreadyUsed(b,v.code)){alert('This M-Pesa code was already used on a previous sale.');return}
         S._mpCode=v.code;
       }else{
-        if(!confirm('No M-Pesa code entered. The receipt will show a system number instead of the M-Pesa code. Continue anyway?'))return;
         S._mpCode='';
       }
       const ch=document.querySelector('input[name="mpStepCh"]:checked');S._mpCh=ch?ch.value:defCh;
@@ -5561,7 +5560,7 @@ function viewApp(){
         <button type="button" data-nav="shop" class="text-xs px-3 py-1.5 rounded-lg text-white font-medium" style="background:${accent}">Shop</button>
       </div>
     </header>
-    <main class="p-4 md:p-6 flex-1">${expiryBanner(b,false)}${main}</main>
+    <main class="p-4 md:p-6 flex-1">${S.appView==="dashboard"?expiryBanner(b,false):""}${main}</main>
   </div></div>`;
 }
 
@@ -7171,6 +7170,52 @@ function printStockReport(b){
   if(!w){toast('Allow pop-ups to print the stock report');return}
   w.document.open();w.document.write(html);w.document.close();
 }
+/** Daily summary receipt: same look as the sales receipt, but with the day's totals (total, cash, M-Pesa Till / Paybill) */
+function printDailySummary(b,day){
+  if(!b)return;
+  day=day||today();
+  const sales=paidOrders(b).filter(o=>parseDay(o.date)===day);
+  const r=salesSplit(sales,b);
+  const items=sales.reduce((n,o)=>n+(o.items||[]).reduce((q,it)=>q+(Number(it.qty)||0),0),0);
+  const disc=money(sales.reduce((t,o)=>t+(Number(o.discountAmt)||0),0));
+  const mm=(S.receiptWidth==='58')?58:80;
+  /* reuse the sales receipt's own stylesheet so both look the same */
+  let css='';
+  try{const h=tpReceiptHtml({items:[],total:0,number:'',date:''},b);const m=h.match(/<style>([\s\S]*?)<\/style>/);if(m)css=m[1]}catch(e){}
+  const kv=function(l,v,cls){return '<table class="kv '+(cls||'')+'"><tr><td class="k">'+l+'</td><td class="v">'+esc(String(kes(v)))+'</td></tr></table>'};
+  const kvn=function(l,v){return '<table class="kv"><tr><td class="k">'+l+'</td><td class="v">'+esc(String(v))+'</td></tr></table>'};
+  const dot='<div class="dot"></div>';
+  const user=(typeof currentUser==='function'&&currentUser())||{};
+  const nowT=new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',timeZone:b.timezone||'Africa/Nairobi'});
+  const html='<!DOCTYPE html><html><head><meta charset="utf-8"><title>Daily summary '+esc(day)+'</title><style>'+css+'</style></head><body><div class="r">'
+   +'<div class="ctr"><div class="big">'+esc(b.name)+'</div>'
+   +(b.address?'<div class="sm">'+esc(b.address)+'</div>':'')
+   +(b.phone?'<div class="sm">Tel: '+esc(b.phone)+'</div>':'')
+   +'<div class="b" style="margin-top:6px;letter-spacing:1px">DAILY SALES SUMMARY</div>'
+   +'<div class="sm">Date: <b>'+esc(day)+'</b></div>'
+   +'<div class="sm">Printed: '+esc(day===today()?'today ':'')+esc(nowT)+'</div></div>'
+   +dot
+   +kvn('Sales made',r.n)
+   +kvn('Items sold',Math.round(items*100)/100)
+   +(disc>0?kv('Discounts','-'+disc):'')
+   +dot
+   +kv('TOTAL SALES',r.total,'tot')
+   +dot
+   +kv('Cash sales',r.cash,'b')
+   +kv('M-Pesa sales',r.mpesa,'b')
+   +kv('&nbsp;&nbsp;- Till',r.till)
+   +kv('&nbsp;&nbsp;- Paybill',r.paybill)
+   +(r.other>0?kv('Other methods',r.other):'')
+   +dot
+   +(user&&(user.name||user.email)?'<div class="sm">Printed by: '+esc(user.name||user.email)+'</div>':'')
+   +'<div class="ctr sm" style="margin-top:6px"><div class="b">End of summary</div><div>'+esc(b.name)+'</div></div>'
+   +'</div></body></html>';
+  const fixed=html;
+  try{tpPrintHtml(fixed)}catch(e){
+    const w=window.open('','_blank','width=420,height=700');if(!w){toast('Allow pop-ups to print');return}
+    w.document.open();w.document.write(fixed);w.document.close();setTimeout(function(){try{w.focus();w.print()}catch(e2){}},300);
+  }
+}
 function secReports(b,a){
   const period=S.repPeriod||'daily';const anchor=S.repDate||today();
   const r=rpRange(period,anchor);
@@ -7209,7 +7254,8 @@ function secReports(b,a){
     <button type="button" data-rep-shift="-1" class="px-3 py-2 rounded-xl border bg-white text-sm" title="Previous">←</button>
     <input type="date" id="repDate" value="${anchor}" class="border rounded-xl px-3 py-2 text-sm bg-white"/>
     <button type="button" data-rep-shift="1" class="px-3 py-2 rounded-xl border bg-white text-sm" title="Next">→</button>
-    <button type="button" id="stockRepPrint" class="ml-auto px-5 py-2 rounded-xl text-sm font-semibold border-2 bg-white" style="border-color:${a};color:${a}">🖨 Print stock report</button>
+    <button type="button" id="dailySumPrint" class="ml-auto px-5 py-2 rounded-xl text-sm font-semibold border-2 bg-white" style="border-color:${a};color:${a}" title="Receipt-style totals for the date picked">🧾 Daily summary receipt</button>
+    <button type="button" id="stockRepPrint" class="px-5 py-2 rounded-xl text-sm font-semibold border-2 bg-white" style="border-color:${a};color:${a}">🖨 Print stock report</button>
     <button type="button" id="repPrint" class="px-5 py-2 rounded-xl text-white text-sm font-semibold" style="background:${a}">🖨 Print report</button>
   </div>
   <div id="reportArea" class="bg-white rounded-2xl border p-6">
@@ -9699,6 +9745,8 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.getAttribut
   document.querySelectorAll('[data-rep-shift]').forEach(el=>el.onclick=()=>{S.repDate=rpShift(S.repPeriod||'daily',S.repDate||today(),+el.dataset.repShift);render()});
   const repDate=document.getElementById('repDate');if(repDate)repDate.onchange=()=>{if(repDate.value){S.repDate=repDate.value;render()}};
   const repPrint=document.getElementById('repPrint');if(repPrint)repPrint.onclick=()=>window.print();
+  const dailySumPrint=document.getElementById('dailySumPrint');
+  if(dailySumPrint)dailySumPrint.onclick=()=>printDailySummary(biz(),(document.getElementById('repDate')||{}).value||S.repDate||today());
   const stockRepPrint=document.getElementById('stockRepPrint');
   if(stockRepPrint)stockRepPrint.onclick=()=>printStockReport(biz());
   document.querySelectorAll('[data-lptheme]').forEach(el=>el.onclick=()=>{const t=el.dataset.lptheme.split(',');const root=document.getElementById('lpRoot');if(root){root.style.setProperty('--brand',t[0]);root.style.setProperty('--brand2',t[1])}document.querySelectorAll('[data-lptheme]').forEach(x=>x.classList.toggle('on',x===el))});
